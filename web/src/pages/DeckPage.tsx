@@ -23,11 +23,11 @@ import { api } from '../api';
 import { invalidateDeck, useDecks, useDeck, useItems, useSaveSettings, useSettings } from '../queries';
 import { canSpeak, ttsText, utter } from '../tts';
 import { openMenu } from '../ui/menu';
-import { toast } from '../ui/toast';
+import { dismissToast, toast } from '../ui/toast';
 import { confirmDialog } from '../ui/dialogs';
 import { useUI } from '../store';
 import { fmtDate } from '../format';
-import { buildRows, computeDrop, insertAfterId, moveToSectionEnd, sectionPaths, visibleIds } from '../deck/model';
+import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionPaths, visibleIds, type Anchor } from '../deck/model';
 import { hitIds, rectFrom, type Rect } from '../deck/marquee';
 import { deckMenu, type DeckActions } from '../deck/menus';
 import FloatToolbar from '../deck/FloatToolbar';
@@ -181,6 +181,8 @@ export default function DeckPage() {
   const jumpedRef = useRef('');
   const justMarqueeRef = useRef(false);
   const speakQueueRef = useRef<CardItem[]>([]);
+  // 最近一次目录拖拽的撤销信息（⌘Z / 提示条上的“撤销”都用它）
+  const dragUndoRef = useRef<{ ids: ID[]; prevId: ID | null } | null>(null);
 
   const disp = dispOf(deck);
   const rows = useMemo(() => buildRows(items, q), [items, q]);
@@ -308,9 +310,18 @@ export default function DeckPage() {
     patchDeck({ displayCfg: { ...(deck?.displayCfg ?? {}), ...patch } });
   };
 
-  const moveIds = (ids: ID[], afterId: ID | null): void => {
+  const moveIds = (ids: ID[], afterId: ID | null): Promise<boolean> => {
     qc.setQueryData<Item[]>(['items', deckId], (old) => (old ? applyMove(old, ids, afterId) : old));
-    void settle(api.items.move({ ids, afterId }), qc, deckId);
+    return settle(api.items.move({ ids, afterId }), qc, deckId);
+  };
+
+  /** 撤销最近一次目录拖拽（整块移回原来的前一项之后）。 */
+  const undoDragMove = (): void => {
+    const u = dragUndoRef.current;
+    if (!u) return;
+    dragUndoRef.current = null;
+    dismissToast();
+    void moveIds(u.ids, u.prevId);
   };
 
   const deleteItems = (ids: ID[]): void => {
@@ -608,6 +619,12 @@ export default function DeckPage() {
       setSearchOpen(true);
       return;
     }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (!dragUndoRef.current) return;
+      e.preventDefault();
+      undoDragMove();
+      return;
+    }
     if (mod || e.altKey) return;
     switch (e.key) {
       case 'c':
@@ -844,7 +861,10 @@ export default function DeckPage() {
     speakFrom(0);
   };
 
-  // 离开页面（或换一个卡片集）：停掉朗读
+  // 离开页面（或换一个卡片集）：停掉朗读；上一个卡片集的拖拽撤销也不能再用
+  useEffect(() => {
+    dragUndoRef.current = null;
+  }, [deckId]);
   useEffect(() => stopSpeak, [deckId]);
 
   // ---------------------------------------------------------------- 渲染
@@ -887,6 +907,66 @@ export default function DeckPage() {
     e.preventDefault();
     setDropInfo((d) => (d && d.id === id && d.after === after ? d : { id, after }));
   };
+  const dropOn = (d: { id: ID; alt: boolean }, id: ID, after: boolean, altKey: boolean): void => {
+    const res = computeDrop(items, d.id, id, after, d.alt || altKey);
+    if (!res) {
+      if (id !== d.id) toast('不能放到自己里面');
+      return;
+    }
+    // 落回原处：顺序没变，不发请求也不提示
+    const order = items.map((x) => x.id).join('\u0000');
+    if (order === applyMove(items, res.ids, res.afterId).map((x) => x.id).join('\u0000')) return;
+    const prevId = beforeBlock(items, res.ids);
+    const moving = items.filter((x) => res.ids.includes(x.id));
+    void moveIds(res.ids, res.afterId).then((ok) => {
+      const sec = moving[0];
+      if (!ok || !sec || sec.kind !== 'section') return;
+      dragUndoRef.current = { ids: res.ids, prevId };
+      toast(`已移动目录「${sec.title}」`, { label: '撤销', run: undoDragMove });
+    });
+  };
+  const anchors = (): Anchor[] => {
+    const root = bodyRef.current;
+    if (!root) return [];
+    return Array.from(root.querySelectorAll<HTMLElement>('[data-item]')).map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        id: el.getAttribute('data-item')!,
+        card: el.classList.contains('mini-card'),
+        rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+      };
+    });
+  };
+  // 行与行之间的 margin、最后一项下面的空白也算落点；松开在那里不再静默失败。
+  const onBodyDragOver = (e: RDragEvent): void => {
+    if (!dragRef.current) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('.toc')) {
+      setDropInfo(null); // 侧栏目录不参与排序，也不留残留提示线
+      return;
+    }
+    if (t.closest('[data-item]')) return; // 行/卡自己有更精确的落点
+    const hit = pickAnchor(anchors(), e.clientX, e.clientY);
+    if (!hit) return;
+    e.preventDefault();
+    setDropInfo((d) => (d && d.id === hit.id && d.after === hit.after ? d : hit));
+  };
+  const onBodyDrop = (e: RDragEvent): void => {
+    const d = dragRef.current;
+    if (!d) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-item], .toc')) return;
+    const hit = pickAnchor(anchors(), e.clientX, e.clientY);
+    setDrag(null);
+    setDropInfo(null);
+    if (!hit) return;
+    e.preventDefault();
+    dropOn(d, hit.id, hit.after, e.altKey);
+  };
+  const onBodyDragLeave = (e: RDragEvent): void => {
+    const to = e.relatedTarget as Node | null;
+    if (!to || !e.currentTarget.contains(to)) setDropInfo(null);
+  };
   const onItemDrop = (id: ID, isCard: boolean) => (e: RDragEvent) => {
     const d = dragRef.current;
     setDrag(null);
@@ -895,8 +975,7 @@ export default function DeckPage() {
     e.preventDefault();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const after = isCard ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
-    const res = computeDrop(items, d.id, id, after, d.alt || e.altKey);
-    if (res) moveIds(res.ids, res.afterId);
+    dropOn(d, id, after, e.altKey);
   };
   const dragEnd = (): void => {
     setDrag(null);
@@ -1011,7 +1090,7 @@ export default function DeckPage() {
           ⋯
         </button>
       </div>
-      <div className="deck-layout">
+      <div className="deck-layout" onDragOver={onBodyDragOver} onDragLeave={onBodyDragLeave} onDrop={onBodyDrop}>
         {disp.showToc && (
           <nav className="toc">
             <div className="toc-head">

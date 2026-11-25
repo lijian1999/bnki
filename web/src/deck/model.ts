@@ -103,6 +103,43 @@ export function computeDrop(
   return { ids, afterId: targetId };
 }
 
+/** 页面上一个可见项的位置，用来算“指针落在空隙里”时的落点。 */
+export interface Anchor {
+  id: ID;
+  card: boolean;
+  rect: { top: number; bottom: number; left: number; right: number };
+}
+
+/** 指针不在任何行/卡上（行间空隙、末尾空白）时的落点：
+ *  指针落在某一行卡片的竖向范围里时按横向中点决定插到哪张卡前后；
+ *  否则插到第一个“顶边在指针下方”的项前面，没有就追加到最后一项后面。 */
+export function pickAnchor(anchors: Anchor[], x: number, y: number): { id: ID; after: boolean } | null {
+  if (!anchors.length) return null;
+  const band = anchors.filter((a) => a.card && y >= a.rect.top && y <= a.rect.bottom);
+  if (band.length) {
+    for (const a of band) {
+      if (x < a.rect.left + (a.rect.right - a.rect.left) / 2) return { id: a.id, after: false };
+    }
+    return { id: band[band.length - 1].id, after: true };
+  }
+  for (let i = 0; i < anchors.length; i++) {
+    const a = anchors[i];
+    if (a.rect.top < y) continue;
+    const prev = anchors[i - 1];
+    // 目录和它的第一张卡之间：贴着目录“之后”，提示线是横线而不是卡片左边的竖线
+    if (a.card && prev && !prev.card && prev.rect.bottom <= y) return { id: prev.id, after: true };
+    return { id: a.id, after: false };
+  }
+  const last = anchors[anchors.length - 1];
+  return { id: last.id, after: true };
+}
+
+/** 拖动块原来前面的那一项；null = 原本在最前面。撤销时把块放回它后面。 */
+export function beforeBlock(items: Item[], ids: ID[]): ID | null {
+  const i = items.findIndex((x) => x.id === ids[0]);
+  return i > 0 ? items[i - 1].id : null;
+}
+
 /** 把卡片移到某个目录块的末尾（只移动卡片，目录忽略）。 */
 export function moveToSectionEnd(items: Item[], ids: ID[], sectionId: ID): { ids: ID[]; afterId: ID | null } {
   const wanted = new Set(ids);

@@ -1,7 +1,7 @@
 // 纯逻辑单元测试：目录块、行布局、落点计算。数据自己造。
 import { describe, expect, it } from 'vitest';
 import type { CardItem, Item, SectionItem } from '@bnki/shared';
-import { buildRows, computeDrop, insertAfterId, moveToSectionEnd, sectionBlock, visibleIds } from './model';
+import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionBlock, visibleIds, type Anchor } from './model';
 
 function sec(id: string, level: 1 | 2 | 3, collapsed = false): SectionItem {
   return {
@@ -101,6 +101,46 @@ describe('computeDrop', () => {
   it('目标折叠目录时 afterId 是它块里最后一项', () => {
     const items: Item[] = [sec('A', 1), card('1'), sec('B', 1, true), card('2')];
     expect(computeDrop(items, '1', 'B', true, false)).toEqual({ ids: ['1'], afterId: '2' });
+  });
+});
+
+describe('beforeBlock', () => {
+  it('返回块前面那一项；块在最前面时为 null', () => {
+    const items: Item[] = [sec('A', 1), card('1'), sec('B', 1), card('2')];
+    expect(beforeBlock(items, ['B', '2'])).toBe('1');
+    expect(beforeBlock(items, ['A', '1'])).toBeNull();
+  });
+});
+
+describe('pickAnchor', () => {
+  const sec = (id: string, top: number): Anchor => ({ id, card: false, rect: { top, bottom: top + 40, left: 0, right: 800 } });
+  const card = (id: string, top: number, left: number, width = 200): Anchor => ({
+    id, card: true, rect: { top, bottom: top + 200, left, right: left + width },
+  });
+
+  it('行间空隙：插到下一行前面', () => {
+    expect(pickAnchor([sec('a', 0), sec('b', 58)], 400, 50)).toEqual({ id: 'b', after: false });
+  });
+
+  it('目录和它的第一张卡之间：贴着目录之后（提示线是横线）', () => {
+    expect(pickAnchor([sec('a', 0), card('c1', 68, 0), card('c2', 68, 220)], 400, 60)).toEqual({ id: 'a', after: true });
+  });
+
+  it('两张卡之间 / 卡片下方：仍然按卡片算', () => {
+    expect(pickAnchor([sec('a', 0), card('c1', 68, 0), card('c2', 68, 220)], 400, 300)).toEqual({ id: 'c2', after: true });
+  });
+
+  it('列表末尾的空白：追加到最后一项后面', () => {
+    expect(pickAnchor([sec('a', 0), sec('b', 58)], 400, 900)).toEqual({ id: 'b', after: true });
+  });
+
+  it('卡片横向空隙：按中点插到右边卡前面，右边没有就接在最后一张后面', () => {
+    expect(pickAnchor([card('c1', 0, 0), card('c2', 0, 220)], 150, 100)).toEqual({ id: 'c2', after: false });
+    expect(pickAnchor([card('c1', 0, 0), card('c2', 0, 220)], 500, 100)).toEqual({ id: 'c2', after: true });
+  });
+
+  it('没有可见项时返回 null', () => {
+    expect(pickAnchor([], 0, 0)).toBeNull();
   });
 });
 
