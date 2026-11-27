@@ -511,6 +511,150 @@ describe('POST /api/import/chatgpt', () => {
     expect(front).not.toContain('<Cite');
   });
 
+  it('代码块和行内代码里的尖括号占位符不会被误判成 DIL 标签', async () => {
+    const deckId = insertDeck();
+    const text = `### 命令格式
+
+\`\`\`bash
+rosbag info [选项] <bag文件路径>
+docker cp [选项] <容器名>:<容器内文件路径> <Mac本地路径>
+\`\`\`
+
+| 部分 | 含义 |
+|---|---|
+| \`rosbag info\` | 查看数据包信息 |
+| \`<bag文件路径>\` | 要查看的 \`.bag\` 文件 |
+| \`<Mac本地路径>\` | 文件要保存到的位置 |
+| \`<box>\` | 示例标签字面量 |`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ cards: 1, media: 0, fallback: 0, mismatch: 0 });
+    expect(body.issues).toEqual([]);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).toContain('rosbag info [选项] <bag文件路径>');
+    expect(front).toContain('<Mac本地路径>');
+    expect(front).toContain('| `<bag文件路径>` | 要查看的 `.bag` 文件 |');
+    expect(front).toContain('| `<Mac本地路径>` | 文件要保存到的位置 |');
+    expect(front).toContain('| `<box>` | 示例标签字面量 |');
+  });
+
+  it('代码块占位符与正文未闭合尖括号不会吞掉后面的正文和图示', async () => {
+    const deckId = insertDeck();
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
+    const text = `### 2. info：查看
+
+\`\`\`bash
+rosbag info [选项] <bag文件路径>
+\`\`\`
+
+另外在 C++ 里写成 vector<int> 或输入 <bag_file>、比较 a < b > c 也不能吃掉后文。
+
+### 3. play：回放
+
+回放正文还在。
+
+<box border radius="lg" padding={3}>推荐下一主题</box>`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: {
+        deckId,
+        source: 'json',
+        conversation: conversation([text]),
+        images: [{ messageId: 'a0', domIndex: 0, type: 'component', dataUrl }],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ cards: 1, media: 1, fallback: 0, mismatch: 0 });
+    expect(body.issues).toEqual([]);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).toContain('rosbag info [选项] <bag文件路径>');
+    expect(front).toContain('vector<int>');
+    expect(front).toContain('<bag_file>');
+    expect(front).toContain('a < b > c');
+    expect(front).toContain('### 3. play：回放');
+    expect(front).toContain('回放正文还在。');
+    expect(front).toMatch(/!\[\]\(media\/[0-9a-f]{16}\.png\)/);
+  });
+
+  it('多行 {@body} 与 {#each}/{#if} 驱动的选择题正确展开，不泄露模板代码', async () => {
+    const deckId = insertDeck();
+    const text = `## 最终验收：3 道题
+
+{@body const [ans, setAns] = DIL.useState([null, null, null])
+const questions = [
+  {q:"你想录制 \`/scan\` 话题，应该执行哪条命令？",opts:["rosbag record -O lidar.bag /scan","rosbag info lidar.bag"],correct:0},
+  {q:"录制一小时大约需要多少空间？",opts:["360 MB","3.6 GB"],correct:1}
+]}
+<box gap={2}>
+  {#each questions as question,i}
+    <box gap={1}>
+      <row gap={2}>
+        **第 {i+1} 题**
+        <badge>{i===0?"录制":"数据量估算"}</badge>
+      </row>
+      <text>{question.q}</text>
+      <radio-group>
+        {#each question.opts as opt,j}
+          <radio value={j}>{String.fromCharCode(65+j)}. {opt}</radio>
+        {/each}
+      </radio-group>
+    </box>
+    {#if i!==questions.length-1}
+      <divider/>
+    {/if}
+  {/each}
+  <button>提交三题答案</button>
+</box>`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ cards: 1, media: 0, fallback: 0, mismatch: 0 });
+    expect(body.issues).toEqual([]);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).toContain('**第 1 题**');
+    expect(front).toContain('录制');
+    expect(front).toContain('你想录制 `/scan` 话题，应该执行哪条命令？');
+    expect(front).toContain('A. rosbag record -O lidar.bag /scan');
+    expect(front).toContain('B. rosbag info lidar.bag');
+    expect(front).toContain('**第 2 题**');
+    expect(front).toContain('数据量估算');
+    expect(front).toContain('A. 360 MB');
+    expect(front).toContain('B. 3.6 GB');
+    expect(front).toContain('提交三题答案');
+    expect(front).not.toContain('{@body');
+    expect(front).not.toContain('{#each');
+    expect(front).not.toContain('{#if');
+    expect(front).not.toContain('correct:0');
+  });
+
+  it('未展开的模板指令泄露到正文时体检会报错', async () => {
+    const deckId = insertDeck();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation(['正文 {#each items as x} 泄露 {/each}']) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.issues.length).toBe(1);
+    expect(body.issues[0].leftoverTags).toContain('{#each');
+  });
+
   it('卡片集不存在 → 404', async () => {
     const res = await app.inject({
       method: 'POST',

@@ -102,10 +102,14 @@ function findTagEnd(src: string, start: number): number {
   for (let i = start + 1; i < src.length; i++) {
     const ch = src[i];
     if (quote) {
+      if (ch === '\\' && i + 1 < src.length) {
+        i++;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (ch === '"' || ch === "'" || (braces > 0 && ch === '`')) {
       quote = ch;
       continue;
     }
@@ -118,6 +122,33 @@ function findTagEnd(src: string, start: number): number {
       continue;
     }
     if (ch === '>' && braces === 0) return i;
+  }
+  return -1;
+}
+
+/** 找到从 start（必须是 `{`）开始的配对 `}`，跳过引号和嵌套花括号。 */
+function findMatchingBrace(src: string, start: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = start; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < src.length) {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
   }
   return -1;
 }
@@ -181,18 +212,25 @@ function parseObjectLiteral(src: string): Record<string, string | number | boole
 
 function parseTag(raw: string): { tag: string; attrs: Record<string, DilAttr>; closing: boolean; selfClosing: boolean } | null {
   const closing = raw.startsWith('</');
-  const selfClosing = raw.endsWith('/>');
-  const body = raw.slice(closing ? 2 : 1, raw.length - (selfClosing ? 2 : 1)).trim();
-  const m = body.match(/^([a-zA-Z][\w-]*)/);
+  const selfClosing = !closing && raw.endsWith('/>');
+  const inner = raw.slice(closing ? 2 : 1, raw.length - (selfClosing ? 2 : 1));
+  // 标签名必须紧跟 `<` 或 `</`，避免把 `a < b > c` 误当成标签。
+  const m = inner.match(/^([a-zA-Z][\w-]*)/);
   if (!m) return null;
   const tag = m[1];
+  const body = inner.trimEnd();
+  if (closing) {
+    return body.length === tag.length ? { tag, attrs: {}, closing: true, selfClosing: false } : null;
+  }
   const attrs: Record<string, DilAttr> = {};
   let i = m[0].length;
+  // 标签名后若还有内容，必须以空白分隔，避免把 `<bag文件路径>` 截成 `<bag>`。
+  if (i < body.length && !/\s/.test(body[i])) return null;
   while (i < body.length) {
     while (i < body.length && /\s/.test(body[i])) i++;
     if (i >= body.length) break;
     const nm = body.slice(i).match(/^([a-zA-Z][\w-]*)/);
-    if (!nm) break;
+    if (!nm) return null;
     const name = nm[1];
     i += name.length;
     while (i < body.length && /\s/.test(body[i])) i++;
@@ -203,21 +241,16 @@ function parseTag(raw: string): { tag: string; attrs: Record<string, DilAttr>; c
       if (body[i] === '"' || body[i] === "'") {
         const q = body[i];
         i++;
-        while (i < body.length && body[i] !== q) i++;
-        i++;
-      } else if (body[i] === '{') {
-        let depth = 0;
-        while (i < body.length) {
-          if (body[i] === '{') depth++;
-          else if (body[i] === '}') {
-            depth--;
-            if (depth === 0) {
-              i++;
-              break;
-            }
-          }
+        while (i < body.length && body[i] !== q) {
+          if (body[i] === '\\' && i + 1 < body.length) i++;
           i++;
         }
+        if (i >= body.length) return null;
+        i++;
+      } else if (body[i] === '{') {
+        const end = findMatchingBrace(body, i);
+        if (end < 0) return null;
+        i = end + 1;
       } else {
         while (i < body.length && !/\s/.test(body[i])) i++;
       }
@@ -229,24 +262,126 @@ function parseTag(raw: string): { tag: string; attrs: Record<string, DilAttr>; c
   return { tag, attrs, closing, selfClosing };
 }
 
-/** 把回答正文解析成组件树。`{@body ...}` 这类 JSX 初始化代码不是回答内容，直接丢掉。 */
-export function parseDil(src: string): DilNode[] {
+/** 如果 pos 在行首且是围栏代码块（``` 或 ~~~）的开头，返回闭合围栏之后的位置，否则返回 -1。 */
+function skipFencedCode(src: string, pos: number): number {
+  if (pos > 0 && src[pos - 1] !== '\n') return -1;
+  const lineEnd = src.indexOf('\n', pos);
+  const firstLine = lineEnd >= 0 ? src.slice(pos, lineEnd) : src.slice(pos);
+  const m = firstLine.match(/^[ \t]*(`{3,}|~{3,})/);
+  if (!m) return -1;
+  const fenceChar = m[1][0];
+  const fenceLen = m[1].length;
+  // CommonMark 规定反引号围栏的 info string 不能包含反引号（避免把行首 ```a``` 行内代码误判成围栏）。
+  if (fenceChar === '`' && firstLine.slice(m[0].length).includes('`')) return -1;
+  if (lineEnd < 0) return src.length;
+  const closeRe = new RegExp(`^[ \\t]*${fenceChar}{${fenceLen},}[ \\t]*\\r?$`);
+  let cur = lineEnd + 1;
+  while (cur < src.length) {
+    const nextNl = src.indexOf('\n', cur);
+    const line = nextNl >= 0 ? src.slice(cur, nextNl) : src.slice(cur);
+    if (closeRe.test(line)) return nextNl >= 0 ? nextNl + 1 : src.length;
+    if (nextNl < 0) break;
+    cur = nextNl + 1;
+  }
+  return src.length;
+}
+
+/** 跳过行内代码（`...` / ``...``），不跨空行；找不到配对时返回 -1。 */
+function skipInlineCode(src: string, pos: number): number {
+  let len = 0;
+  while (pos + len < src.length && src[pos + len] === '`') len++;
+  let i = pos + len;
+  while (i < src.length) {
+    if (src[i] === '\n' && src[i + 1] === '\n') return -1;
+    if (src[i] === '`') {
+      let run = 0;
+      while (i + run < src.length && src[i + run] === '`') run++;
+      if (run === len) return i + run;
+      i += run;
+      continue;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/** 合并相邻的文本节点，确保未闭合标签回退为纯文本后不会把段落或表格行切碎。 */
+function mergeAdjacentText(nodes: DilNode[]): void {
+  for (let i = 0; i < nodes.length; i++) {
+    const cur = nodes[i];
+    if (cur.type === 'tag' && cur.children) {
+      mergeAdjacentText(cur.children);
+      continue;
+    }
+    if (cur.type === 'text') {
+      while (i + 1 < nodes.length && nodes[i + 1].type === 'text') {
+        cur.text = (cur.text ?? '') + (nodes[i + 1].text ?? '');
+        nodes.splice(i + 1, 1);
+      }
+    }
+  }
+}
+
+/** 把回答正文解析成组件树，同时收集 `{@body ...}` 初始化代码（支持多行）。 */
+function parseDilWithBodies(src: string): { nodes: DilNode[]; bodies: string[] } {
   const root: DilNode[] = [];
-  const stack: DilNode[] = [];
+  const bodies: string[] = [];
+  const stack: Array<{ node: DilNode; raw: string; parent: DilNode[] }> = [];
   let i = 0;
   let textStart = 0;
+
   const pushText = (t: string) => {
     if (!t) return;
     const node: DilNode = { type: 'text', text: t };
-    if (stack.length) stack[stack.length - 1].children!.push(node);
+    if (stack.length) stack[stack.length - 1].node.children!.push(node);
     else root.push(node);
   };
+
+  // 未闭合的开始标签（例如正文里的 `<bag_file>` 占位符）还原成普通文本，并把它的子节点提回父级。
+  const unwindFrom = (fromIdx: number) => {
+    for (let k = stack.length - 1; k >= fromIdx; k--) {
+      const entry = stack[k];
+      const pos = entry.parent.indexOf(entry.node);
+      if (pos >= 0) {
+        const replacement: DilNode[] = [{ type: 'text', text: entry.raw }, ...(entry.node.children ?? [])];
+        entry.parent.splice(pos, 1, ...replacement);
+      }
+    }
+    stack.length = fromIdx;
+  };
+
   while (i < src.length) {
+    // 围栏代码块里的 `<...>` 是代码字面量，不是 DIL 标签。
+    if (i === 0 || src[i - 1] === '\n') {
+      const fenceEnd = skipFencedCode(src, i);
+      if (fenceEnd >= 0) {
+        i = fenceEnd;
+        continue;
+      }
+    }
+    // 行内代码里的 `<...>` 同样是代码字面量。
+    if (src[i] === '`') {
+      const inlineEnd = skipInlineCode(src, i);
+      if (inlineEnd >= 0) {
+        i = inlineEnd;
+        continue;
+      }
+      while (i < src.length && src[i] === '`') i++;
+      continue;
+    }
     if (src[i] === '{' && src.slice(i, i + 6) === '{@body') {
-      // 先把 JSX 初始化代码之前的正文推出去，再跳过整行初始化代码。
+      // 先把 JSX 初始化代码之前的正文推出去，再跳过整个 `{@body ...}`（支持多行）。
       pushText(src.slice(textStart, i));
-      const end = src.indexOf('\n', i);
-      i = end >= 0 ? end + 1 : src.length;
+      const braceEnd = findMatchingBrace(src, i);
+      if (braceEnd >= 0) {
+        bodies.push(src.slice(i + 6, braceEnd).trim());
+        i = braceEnd + 1;
+        if (src[i] === '\r') i++;
+        if (src[i] === '\n') i++;
+      } else {
+        const end = src.indexOf('\n', i);
+        i = end >= 0 ? end + 1 : src.length;
+      }
       textStart = i;
       continue;
     }
@@ -256,20 +391,28 @@ export function parseDil(src: string): DilNode[] {
         i++;
         continue;
       }
-      const parsed = parseTag(src.slice(i, end + 1));
+      const rawTag = src.slice(i, end + 1);
+      const parsed = parseTag(rawTag);
       if (!parsed) {
-        i = end + 1;
+        i++;
         continue;
       }
-      pushText(src.slice(textStart, i));
       if (parsed.closing) {
-        const idx = stack.map((n) => n.tag).lastIndexOf(parsed.tag);
-        if (idx >= 0) stack.length = idx;
+        const idx = stack.map((e) => e.node.tag).lastIndexOf(parsed.tag);
+        if (idx < 0) {
+          // 孤立的闭合标签按普通文本保留。
+          i = end + 1;
+          continue;
+        }
+        pushText(src.slice(textStart, i));
+        unwindFrom(idx + 1);
+        stack.length = idx;
       } else {
+        pushText(src.slice(textStart, i));
         const node: DilNode = { type: 'tag', tag: parsed.tag, attrs: parsed.attrs, children: [] };
-        if (stack.length) stack[stack.length - 1].children!.push(node);
-        else root.push(node);
-        if (!parsed.selfClosing) stack.push(node);
+        const parent = stack.length ? stack[stack.length - 1].node.children! : root;
+        parent.push(node);
+        if (!parsed.selfClosing) stack.push({ node, raw: rawTag, parent });
       }
       i = end + 1;
       textStart = i;
@@ -278,7 +421,14 @@ export function parseDil(src: string): DilNode[] {
     i++;
   }
   pushText(src.slice(textStart));
-  return root;
+  if (stack.length > 0) unwindFrom(0);
+  mergeAdjacentText(root);
+  return { nodes: root, bodies };
+}
+
+/** 把回答正文解析成组件树。`{@body ...}` 这类 JSX 初始化代码不是回答内容，直接丢掉。 */
+export function parseDil(src: string): DilNode[] {
+  return parseDilWithBodies(src).nodes;
 }
 
 function isMeaningful(node: DilNode): boolean {
@@ -733,6 +883,591 @@ function renderNode(node: DilNode, ctx: LayoutCtx): RenderedNode {
   }
 }
 
+const EVAL_FAIL = Symbol('eval-fail');
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** 只读表达式求值器：用于展开选择题里的 `{#each}` / `{#if}` / `{expr}`，绝不调用 eval/Function。 */
+function evalDilExpr(src: string, env: Record<string, unknown>): unknown {
+  let i = 0;
+  const skipWs = () => {
+    while (i < src.length && /\s/.test(src[i])) i++;
+  };
+  const peek = (s: string) => src.startsWith(s, i);
+  const consume = (s: string): boolean => {
+    skipWs();
+    if (!src.startsWith(s, i)) return false;
+    i += s.length;
+    return true;
+  };
+
+  const parseExpr = (): unknown => parseTernary();
+
+  const parseTernary = (): unknown => {
+    const cond = parseOr();
+    if (cond === EVAL_FAIL) return EVAL_FAIL;
+    skipWs();
+    if (!peek('?')) return cond;
+    i++;
+    const thenVal = parseExpr();
+    if (thenVal === EVAL_FAIL || !consume(':')) return EVAL_FAIL;
+    const elseVal = parseExpr();
+    if (elseVal === EVAL_FAIL) return EVAL_FAIL;
+    return cond ? thenVal : elseVal;
+  };
+
+  const parseOr = (): unknown => {
+    let left = parseAnd();
+    if (left === EVAL_FAIL) return EVAL_FAIL;
+    while (true) {
+      skipWs();
+      if (!peek('||')) return left;
+      i += 2;
+      const right = parseAnd();
+      if (right === EVAL_FAIL) return EVAL_FAIL;
+      left = left || right;
+    }
+  };
+
+  const parseAnd = (): unknown => {
+    let left = parseEquality();
+    if (left === EVAL_FAIL) return EVAL_FAIL;
+    while (true) {
+      skipWs();
+      if (!peek('&&')) return left;
+      i += 2;
+      const right = parseEquality();
+      if (right === EVAL_FAIL) return EVAL_FAIL;
+      left = left && right;
+    }
+  };
+
+  const parseEquality = (): unknown => {
+    let left = parseRelational();
+    if (left === EVAL_FAIL) return EVAL_FAIL;
+    while (true) {
+      skipWs();
+      const op = peek('===') ? '===' : peek('!==') ? '!==' : peek('==') ? '==' : peek('!=') ? '!=' : '';
+      if (!op) return left;
+      i += op.length;
+      const right = parseRelational();
+      if (right === EVAL_FAIL) return EVAL_FAIL;
+      if (op === '===') left = left === right;
+      else if (op === '!==') left = left !== right;
+      else if (op === '==') left = left == right;
+      else left = left != right;
+    }
+  };
+
+  const parseRelational = (): unknown => {
+    let left = parseAdditive();
+    if (left === EVAL_FAIL) return EVAL_FAIL;
+    while (true) {
+      skipWs();
+      const op = peek('<=') ? '<=' : peek('>=') ? '>=' : peek('<') ? '<' : peek('>') ? '>' : '';
+      if (!op) return left;
+      i += op.length;
+      const right = parseAdditive();
+      if (right === EVAL_FAIL) return EVAL_FAIL;
+      if (op === '<=') left = (left as number) <= (right as number);
+      else if (op === '>=') left = (left as number) >= (right as number);
+      else if (op === '<') left = (left as number) < (right as number);
+      else left = (left as number) > (right as number);
+    }
+  };
+
+  const parseAdditive = (): unknown => {
+    let left = parseMultiplicative();
+    if (left === EVAL_FAIL) return EVAL_FAIL;
+    while (true) {
+      skipWs();
+      const op = peek('+') ? '+' : peek('-') ? '-' : '';
+      if (!op) return left;
+      i++;
+      const right = parseMultiplicative();
+      if (right === EVAL_FAIL) return EVAL_FAIL;
+      if (op === '+') {
+        left = typeof left === 'string' || typeof right === 'string'
+          ? String(left) + String(right)
+          : Number(left) + Number(right);
+      } else {
+        left = Number(left) - Number(right);
+      }
+    }
+  };
+
+  const parseMultiplicative = (): unknown => {
+    let left = parseUnary();
+    if (left === EVAL_FAIL) return EVAL_FAIL;
+    while (true) {
+      skipWs();
+      const op = peek('*') ? '*' : peek('/') ? '/' : peek('%') ? '%' : '';
+      if (!op) return left;
+      i++;
+      const right = parseUnary();
+      if (right === EVAL_FAIL) return EVAL_FAIL;
+      if (op === '*') left = Number(left) * Number(right);
+      else if (op === '/') left = Number(left) / Number(right);
+      else left = Number(left) % Number(right);
+    }
+  };
+
+  const parseUnary = (): unknown => {
+    skipWs();
+    if (peek('!')) {
+      i++;
+      const v = parseUnary();
+      return v === EVAL_FAIL ? EVAL_FAIL : !v;
+    }
+    if (peek('-')) {
+      i++;
+      const v = parseUnary();
+      return v === EVAL_FAIL ? EVAL_FAIL : -Number(v);
+    }
+    if (peek('+')) {
+      i++;
+      const v = parseUnary();
+      return v === EVAL_FAIL ? EVAL_FAIL : +Number(v);
+    }
+    return parsePostfix();
+  };
+
+  const STRING_GLOBAL = Symbol('String');
+
+  const parsePostfix = (): unknown => {
+    let val = parsePrimary();
+    if (val === EVAL_FAIL) return EVAL_FAIL;
+    while (true) {
+      skipWs();
+      if (peek('.')) {
+        i++;
+        skipWs();
+        const m = src.slice(i).match(/^([a-zA-Z_$][\w$]*)/);
+        if (!m) return EVAL_FAIL;
+        const prop = m[1];
+        i += prop.length;
+        if (val === STRING_GLOBAL && prop === 'fromCharCode') {
+          if (!consume('(')) return EVAL_FAIL;
+          const args: number[] = [];
+          skipWs();
+          if (!peek(')')) {
+            while (true) {
+              const a = parseExpr();
+              if (a === EVAL_FAIL) return EVAL_FAIL;
+              args.push(Number(a));
+              if (!consume(',')) break;
+            }
+          }
+          if (!consume(')')) return EVAL_FAIL;
+          val = String.fromCharCode(...args);
+          continue;
+        }
+        if (FORBIDDEN_KEYS.has(prop) || val == null) return EVAL_FAIL;
+        if (typeof val === 'string' || Array.isArray(val)) {
+          if (prop === 'length') {
+            val = val.length;
+            continue;
+          }
+          return EVAL_FAIL;
+        }
+        if (typeof val === 'object' && Object.prototype.hasOwnProperty.call(val, prop)) {
+          val = (val as Record<string, unknown>)[prop];
+          continue;
+        }
+        return EVAL_FAIL;
+      }
+      if (peek('[')) {
+        i++;
+        const key = parseExpr();
+        if (key === EVAL_FAIL || !consume(']')) return EVAL_FAIL;
+        if (val == null) return EVAL_FAIL;
+        if (Array.isArray(val) || typeof val === 'string') {
+          const idx = Number(key);
+          if (!Number.isInteger(idx) || idx < 0 || idx >= val.length) return EVAL_FAIL;
+          val = val[idx];
+          continue;
+        }
+        const k = String(key);
+        if (FORBIDDEN_KEYS.has(k)) return EVAL_FAIL;
+        if (typeof val === 'object' && Object.prototype.hasOwnProperty.call(val, k)) {
+          val = (val as Record<string, unknown>)[k];
+          continue;
+        }
+        return EVAL_FAIL;
+      }
+      return val;
+    }
+  };
+
+  const parseString = (): string | typeof EVAL_FAIL => {
+    const q = src[i++];
+    let out = '';
+    while (i < src.length && src[i] !== q) {
+      if (src[i] === '\\' && i + 1 < src.length) {
+        const next = src[++i];
+        out += next === 'n' ? '\n' : next === 'r' ? '\r' : next === 't' ? '\t' : next;
+        i++;
+      } else {
+        out += src[i++];
+      }
+    }
+    if (src[i] !== q) return EVAL_FAIL;
+    i++;
+    return out;
+  };
+
+  const parsePrimary = (): unknown => {
+    skipWs();
+    if (i >= src.length) return EVAL_FAIL;
+    if (peek('(')) {
+      i++;
+      const v = parseExpr();
+      if (v === EVAL_FAIL || !consume(')')) return EVAL_FAIL;
+      return v;
+    }
+    if (src[i] === '"' || src[i] === "'") return parseString();
+    if (peek('[')) {
+      i++;
+      const arr: unknown[] = [];
+      skipWs();
+      while (i < src.length && !peek(']')) {
+        const el = parseExpr();
+        if (el === EVAL_FAIL) return EVAL_FAIL;
+        arr.push(el);
+        skipWs();
+        if (peek(',')) {
+          i++;
+          skipWs();
+        } else break;
+      }
+      if (!consume(']')) return EVAL_FAIL;
+      return arr;
+    }
+    if (peek('{')) {
+      i++;
+      const obj: Record<string, unknown> = {};
+      skipWs();
+      while (i < src.length && !peek('}')) {
+        let key: string | typeof EVAL_FAIL;
+        if (src[i] === '"' || src[i] === "'") {
+          key = parseString();
+        } else {
+          const km = src.slice(i).match(/^([a-zA-Z_$][\w$]*)/);
+          if (!km) return EVAL_FAIL;
+          key = km[1];
+          i += km[0].length;
+        }
+        if (key === EVAL_FAIL || FORBIDDEN_KEYS.has(key) || !consume(':')) return EVAL_FAIL;
+        const val = parseExpr();
+        if (val === EVAL_FAIL) return EVAL_FAIL;
+        obj[key] = val;
+        skipWs();
+        if (peek(',')) {
+          i++;
+          skipWs();
+        } else break;
+      }
+      if (!consume('}')) return EVAL_FAIL;
+      return obj;
+    }
+    const nm = src.slice(i).match(/^\d+(?:\.\d+)?/);
+    if (nm) {
+      i += nm[0].length;
+      return Number(nm[0]);
+    }
+    const im = src.slice(i).match(/^([a-zA-Z_$][\w$]*)/);
+    if (im) {
+      i += im[0].length;
+      const ident = im[1];
+      if (ident === 'true') return true;
+      if (ident === 'false') return false;
+      if (ident === 'null') return null;
+      if (ident === 'undefined') return undefined;
+      if (ident === 'String') return STRING_GLOBAL;
+      if (Object.prototype.hasOwnProperty.call(env, ident)) return env[ident];
+      return EVAL_FAIL;
+    }
+    return EVAL_FAIL;
+  };
+
+  const result = parseExpr();
+  skipWs();
+  return i === src.length && result !== STRING_GLOBAL ? result : EVAL_FAIL;
+}
+
+/** 从 `{@body ...}` 中提取静态常量绑定（如 `const questions = [...]`），跳过 useState 等运行时调用。 */
+function extractBodyEnv(bodies: string[]): Record<string, unknown> {
+  const env: Record<string, unknown> = {};
+  for (const body of bodies) {
+    let i = 0;
+    let depth = 0;
+    let quote: string | null = null;
+    while (i < body.length) {
+      const ch = body[i];
+      if (quote) {
+        if (ch === '\\' && i + 1 < body.length) i++;
+        else if (ch === quote) quote = null;
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+        i++;
+        continue;
+      }
+      if (ch === '{' || ch === '[' || ch === '(') {
+        depth++;
+        i++;
+        continue;
+      }
+      if (ch === '}' || ch === ']' || ch === ')') {
+        depth = Math.max(0, depth - 1);
+        i++;
+        continue;
+      }
+      if (depth === 0) {
+        const m = body.slice(i).match(/^(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=/);
+        if (m && (i === 0 || !/[\w$.]/.test(body[i - 1]))) {
+          const name = m[1];
+          const exprStart = i + m[0].length;
+          let j = exprStart;
+          let d = 0;
+          let q: string | null = null;
+          while (j < body.length) {
+            const c = body[j];
+            if (q) {
+              if (c === '\\' && j + 1 < body.length) j++;
+              else if (c === q) q = null;
+              j++;
+              continue;
+            }
+            if (c === '"' || c === "'" || c === '`') {
+              q = c;
+              j++;
+              continue;
+            }
+            if (c === '{' || c === '[' || c === '(') d++;
+            else if (c === '}' || c === ']' || c === ')') d = Math.max(0, d - 1);
+            else if (d === 0 && c === ';') break;
+            else if (d === 0 && c === '\n') {
+              const rest = body.slice(j + 1).trimStart();
+              if (/^(?:const|let|var|function)\b/.test(rest)) break;
+            }
+            j++;
+          }
+          const val = evalDilExpr(body.slice(exprStart, j).trim(), env);
+          if (val !== EVAL_FAIL) env[name] = val;
+          i = j + 1;
+          continue;
+        }
+      }
+      i++;
+    }
+  }
+  return env;
+}
+
+type ChoiceToken =
+  | { kind: 'node'; node: DilNode }
+  | { kind: 'each'; expr: string; itemVar: string; indexVar?: string }
+  | { kind: 'end-each' }
+  | { kind: 'if'; expr: string }
+  | { kind: 'else-if'; expr: string }
+  | { kind: 'else' }
+  | { kind: 'end-if' };
+
+function tokenizeChoiceChildren(children: DilNode[]): ChoiceToken[] {
+  const tokens: ChoiceToken[] = [];
+  for (const child of children) {
+    if (child.type !== 'text') {
+      tokens.push({ kind: 'node', node: child });
+      continue;
+    }
+    const s = child.text ?? '';
+    let i = 0;
+    let textStart = 0;
+    const flushText = (end: number) => {
+      if (end > textStart) tokens.push({ kind: 'node', node: { type: 'text', text: s.slice(textStart, end) } });
+    };
+    while (i < s.length) {
+      if (s[i] === '{' && (s[i + 1] === '#' || s[i + 1] === '/' || s[i + 1] === ':')) {
+        const end = findMatchingBrace(s, i);
+        if (end >= 0) {
+          const inner = s.slice(i + 1, end).trim();
+          const eachM = inner.match(/^#each\s+([\s\S]+?)\s+as\s+([a-zA-Z_$][\w$]*)(?:\s*,\s*([a-zA-Z_$][\w$]*))?$/);
+          const ifM = inner.match(/^#if\s+([\s\S]+)$/);
+          const elifM = inner.match(/^:else\s+if\s+([\s\S]+)$/);
+          if (eachM) {
+            flushText(i);
+            tokens.push({ kind: 'each', expr: eachM[1].trim(), itemVar: eachM[2], indexVar: eachM[3] });
+            i = end + 1;
+            textStart = i;
+            continue;
+          }
+          if (inner === '/each') {
+            flushText(i);
+            tokens.push({ kind: 'end-each' });
+            i = end + 1;
+            textStart = i;
+            continue;
+          }
+          if (ifM) {
+            flushText(i);
+            tokens.push({ kind: 'if', expr: ifM[1].trim() });
+            i = end + 1;
+            textStart = i;
+            continue;
+          }
+          if (elifM) {
+            flushText(i);
+            tokens.push({ kind: 'else-if', expr: elifM[1].trim() });
+            i = end + 1;
+            textStart = i;
+            continue;
+          }
+          if (inner === ':else') {
+            flushText(i);
+            tokens.push({ kind: 'else' });
+            i = end + 1;
+            textStart = i;
+            continue;
+          }
+          if (inner === '/if') {
+            flushText(i);
+            tokens.push({ kind: 'end-if' });
+            i = end + 1;
+            textStart = i;
+            continue;
+          }
+        }
+      }
+      i++;
+    }
+    flushText(s.length);
+  }
+  return tokens;
+}
+
+function interpolateText(s: string, env: Record<string, unknown>): string {
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === '{') {
+      const end = findMatchingBrace(s, i);
+      if (end >= 0) {
+        const inner = s.slice(i + 1, end).trim();
+        const val = evalDilExpr(inner, env);
+        if (val !== EVAL_FAIL) {
+          out += val == null ? '' : String(val);
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    out += s[i++];
+  }
+  return out;
+}
+
+function expandChoiceChildren(children: DilNode[], env: Record<string, unknown>): DilNode[] {
+  const tokens = tokenizeChoiceChildren(children);
+  const out: DilNode[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    if (tok.kind === 'node') {
+      if (tok.node.type === 'text') {
+        out.push({ type: 'text', text: interpolateText(tok.node.text ?? '', env) });
+      } else {
+        out.push({ ...tok.node, children: expandChoiceChildren(tok.node.children ?? [], env) });
+      }
+      i++;
+      continue;
+    }
+    if (tok.kind === 'each') {
+      let depth = 1;
+      let j = i + 1;
+      while (j < tokens.length && depth > 0) {
+        if (tokens[j].kind === 'each') depth++;
+        else if (tokens[j].kind === 'end-each') depth--;
+        if (depth > 0) j++;
+      }
+      if (depth !== 0) {
+        i++;
+        continue;
+      }
+      const list = evalDilExpr(tok.expr, env);
+      const bodyNodes = tokens.slice(i + 1, j);
+      if (Array.isArray(list)) {
+        for (let idx = 0; idx < list.length; idx++) {
+          const nextEnv: Record<string, unknown> = { ...env, [tok.itemVar]: list[idx] };
+          if (tok.indexVar) nextEnv[tok.indexVar] = idx;
+          out.push(...expandChoiceTokens(bodyNodes, nextEnv));
+        }
+      }
+      i = j + 1;
+      continue;
+    }
+    if (tok.kind === 'if') {
+      let depth = 1;
+      let j = i + 1;
+      const branches: Array<{ expr: string | null; start: number; end: number }> = [{ expr: tok.expr, start: i + 1, end: -1 }];
+      while (j < tokens.length && depth > 0) {
+        const cur = tokens[j];
+        if (cur.kind === 'if') depth++;
+        else if (cur.kind === 'end-if') {
+          depth--;
+          if (depth === 0) {
+            branches[branches.length - 1].end = j;
+            break;
+          }
+        } else if (depth === 1 && (cur.kind === 'else-if' || cur.kind === 'else')) {
+          branches[branches.length - 1].end = j;
+          branches.push({ expr: cur.kind === 'else-if' ? cur.expr : null, start: j + 1, end: -1 });
+        }
+        j++;
+      }
+      if (depth !== 0) {
+        i++;
+        continue;
+      }
+      for (const br of branches) {
+        if (br.expr === null) {
+          out.push(...expandChoiceTokens(tokens.slice(br.start, br.end), env));
+          break;
+        }
+        const cond = evalDilExpr(br.expr, env);
+        if (cond !== EVAL_FAIL && cond) {
+          out.push(...expandChoiceTokens(tokens.slice(br.start, br.end), env));
+          break;
+        }
+      }
+      i = j + 1;
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+function expandChoiceTokens(tokens: ChoiceToken[], env: Record<string, unknown>): DilNode[] {
+  // 把 token 切片再封装成临时节点列表，复用同一套嵌套展开逻辑。
+  const synth: DilNode[] = tokens.map((t) => {
+    if (t.kind === 'node') return t.node;
+    if (t.kind === 'each') return { type: 'text', text: `{#each ${t.expr} as ${t.itemVar}${t.indexVar ? ',' + t.indexVar : ''}}` };
+    if (t.kind === 'end-each') return { type: 'text', text: '{/each}' };
+    if (t.kind === 'if') return { type: 'text', text: `{#if ${t.expr}}` };
+    if (t.kind === 'else-if') return { type: 'text', text: `{:else if ${t.expr}}` };
+    if (t.kind === 'else') return { type: 'text', text: '{:else}' };
+    return { type: 'text', text: '{/if}' };
+  });
+  return expandChoiceChildren(synth, env);
+}
+
+function hasChoiceTemplate(node: DilNode): boolean {
+  if (node.type === 'text') return /\{(?:#each|#if|\/each|\/if|:else)\b/.test(node.text ?? '');
+  return (node.children ?? []).some(hasChoiceTemplate);
+}
+
 /** 判断一个 box 是不是选择题（radio-group 或 button）：选择题保留静态文字，不画成图。 */
 function isChoiceBox(node: DilNode): boolean {
   if (node.tag === 'radio-group' || node.tag === 'radio' || node.tag === 'button') return true;
@@ -753,9 +1488,12 @@ function collectChoiceText(node: DilNode, out: string[]): void {
   for (const child of node.children ?? []) collectChoiceText(child, out);
 }
 
-function choiceMarkdown(node: DilNode): string {
+function choiceMarkdown(node: DilNode, env: Record<string, unknown> = {}): string {
+  const expanded: DilNode = hasChoiceTemplate(node)
+    ? { ...node, children: expandChoiceChildren(node.children ?? [], env) }
+    : node;
   const parts: string[] = [];
-  collectChoiceText(node, parts);
+  collectChoiceText(expanded, parts);
   return parts.join('\n\n');
 }
 
@@ -829,10 +1567,11 @@ export interface CardReport {
   missingText: string[];
 }
 
-const DIL_TAG_RE = /<(?:box|badge|Link|AsyncImage|WritingBlock|radio-group|radio|button|grid|grid-item|row|caption|icon|title|list|list-item|text)\b/g;
+const DIL_TAG_RE =
+  /<(?:box|badge|Link|AsyncImage|WritingBlock|radio-group|radio|button|grid|grid-item|row|caption|icon|title|list|list-item|text)\b|\{(?:@body|#each|\/each|#if|\/if|:else)\b/g;
 
 function stripCodeFences(md: string): string {
-  return md.replace(/```[\s\S]*?```/g, '');
+  return md.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]+`/g, '');
 }
 
 function collapse(s: string): string {
@@ -876,7 +1615,8 @@ export function renderAnswerMarkdownWithImages(
 ): { markdown: string; media: number; fallback: number; report: CardReport } {
   // Cite / FileCite 都是行内引用标记，复制成文字后保留一个灰色占位。
   const cleaned = text.replace(/<(?:File)?Cite\b[^>]*\/>/g, '〔引用〕');
-  const nodes = parseDil(cleaned);
+  const { nodes, bodies } = parseDilWithBodies(cleaned);
+  const bodyEnv = bodies.length ? extractBodyEnv(bodies) : {};
 
   // 按类型分组，组内保持 DOM 顺序；每个节点按类型取下一张。
   const byType = new Map<string, CapturedImage[]>();
@@ -959,12 +1699,12 @@ export function renderAnswerMarkdownWithImages(
       continue;
     }
     if (tag === 'box' && isChoiceBox(node)) {
-      const md = choiceMarkdown(node);
+      const md = choiceMarkdown(node, bodyEnv);
       if (md) blocks.push(md);
       continue;
     }
     if (tag === 'radio-group' || tag === 'radio' || tag === 'button') {
-      const md = choiceMarkdown(node);
+      const md = choiceMarkdown(node, bodyEnv);
       if (md) blocks.push(md);
       continue;
     }
@@ -1009,7 +1749,8 @@ export function renderAnswerMarkdownWithImages(
 export function renderAnswerMarkdown(text: string, opts: RenderOptions): { markdown: string; media: number } {
   // Cite / FileCite 都是行内引用标记，复制成文字后保留一个灰色占位。
   const cleaned = text.replace(/<(?:File)?Cite\b[^>]*\/>/g, '〔引用〕');
-  const nodes = parseDil(cleaned);
+  const { nodes, bodies } = parseDilWithBodies(cleaned);
+  const bodyEnv = bodies.length ? extractBodyEnv(bodies) : {};
   const blocks: string[] = [];
   let media = 0;
   for (const node of nodes) {
@@ -1024,12 +1765,12 @@ export function renderAnswerMarkdown(text: string, opts: RenderOptions): { markd
       continue;
     }
     if (node.tag === 'box' && isChoiceBox(node)) {
-      const md = choiceMarkdown(node);
+      const md = choiceMarkdown(node, bodyEnv);
       if (md) blocks.push(md);
       continue;
     }
     if (node.tag === 'radio-group' || node.tag === 'radio' || node.tag === 'button') {
-      const md = choiceMarkdown(node);
+      const md = choiceMarkdown(node, bodyEnv);
       if (md) blocks.push(md);
       continue;
     }
