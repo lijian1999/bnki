@@ -202,3 +202,58 @@ export function countCloze(src: string): number; // 挖空个数（代码块、�
 - 通用 UI（`web/src/ui/`）：`toast(msg, action?)`（`ui/toast.ts`）、`openMenu(anchor, items, opts?)`（`ui/menu.ts`）、`Modal` / `DialogHead`（`ui/Modal.tsx`）、`confirmDialog(...)` / `promptDialog(...)`（`ui/dialogs.ts`）、`Swatches`（`ui/Swatches.tsx`）。toast、菜单、确认框、输入框由 `ui/Overlays.tsx` 统一渲染（已挂在 `App.tsx`）。
 - 样式：`web/src/styles/app.css`（从原型复制来的），类名沿用原型。需要新样式时追加到这个文件末尾。
 - 界面文字全部中文，沿用原型文案；原型里的说明性文字、P1/P2 标签、占位入口不要搬（见 design.md §10.1）。
+
+## 6. DIL 交互与图示组件（widget）
+
+### 6.1 存储与 Markdown 约定
+
+- 组件档案存于 `ctx.mediaDir/<widgetHash>.widget.json`（内容为 `DilWidgetPayload` 的 JSON，`widgetHash` 为其 sha256 前 16 位十六进制），通过现有 `/media/<widgetHash>.widget.json` 静态服务访问，并天然跟随备份/恢复。
+- Markdown 引用格式沿用标准图片语法，通过 URL fragment 挂载组件哈希：
+  `![标题](media/<coverFile>#widget=<widgetHash>)`
+  - 导入时若采集到网页截图，`<coverFile>` 为该截图文件（如 `<hash>.png`）；
+  - 导入时若无网页截图，服务端自动生成简洁占位 SVG 存入 `media/<hash>.svg` 作为 `<coverFile>`。
+- `DilWidgetPayload` 与工具函数定义在 `shared/src/widget.ts` 并从 `@bnki/shared` 导出：
+  - `parseWidgetSrc(src: string): { coverSrc: string; widgetHash: string | null }`
+  - `formatWidgetSrc(coverSrc: string, widgetHash: string): string`
+  - `OFFLINE_DIL_TAGS: ReadonlySet<string>`（一档 37 + 二档 30 共 67 个可离线 DIL 组件）
+  - `TIER3_FALLBACK_TAGS: ReadonlySet<string>`（12 个不可离线组件，继续走截图/退化）
+
+### 6.2 Markdown 渲染输出（`shared/src/markdown/plugins.ts`）
+
+- 当图片 `src` 含 `#widget=<widgetHash>`（16 位以上十六进制或字母数字下划线短横线）：
+  - **非编辑器模式（`!env?.editor`）**：
+    输出：
+    `<span class="widget-wrap" data-widget="<widgetHash>" data-cover="<coverSrc>"><img src="<fullSrc>" alt="<alt>" data-widget="<widgetHash>"><span class="widget-badge">可交互</span></span>`
+    其中 `fullSrc` 为 `/media/...#widget=<widgetHash>`（`media/` 开头加前导 `/`），`coverSrc` 为去掉 `#widget=...` 后的路径。
+  - **编辑器模式（`env?.editor === true`）**：
+    输出：
+    `<div class="dil-widget-node" data-widget="<widgetHash>" data-cover="<coverSrc>" data-alt="<alt>"><img src="<fullSrc>" alt="<alt>"></div>`
+    供 Tiptap `DilWidget` 原子节点解析，序列化回 `![alt](media/...#widget=<widgetHash>)`。
+
+### 6.3 DIL 模板编译器（`shared/src/dil/compiler.ts`）
+
+从 `@bnki/shared` 导出：
+```ts
+export function compileDilTemplate(bodies: string[], source: string): string;
+```
+- 输入：`{@body ...}` 语句数组与原始 DIL 模板源码（以 `<card>`/`<box>`/`<svg>` 等为根）。
+- 输出：可在沙箱中执行的 JavaScript 代码字符串。沙箱环境注入 `DIL`（10 个 API）与 `__dil`（`h`, `Fragment`, `safe`, `each`, `mdInline`）。
+- 必须支持：`{@body ...}`、`{#each arr as item}` / `{#each arr as item, idx}`、`{#if cond}` / `{:else if cond}` / `{:else}` / `{/if}`、属性字面量/布尔/对象/表达式（含箭头函数 `=>`）、`{expr}` 文本插值、SVG 子树内标签区分、以及非 SVG 文本中的 `**粗体**` 和 `` `行内代码` ``。
+
+### 6.4 沙箱渲染器（`web/src/dil/`）
+
+- `web/src/dil/sandboxHtml.ts` 导出 `buildSandboxHtml(compiledCode: string, opts: { id: string; theme: 'light' | 'dark'; constants?: Record<string, unknown>; appData?: Record<string, unknown> }): string`。
+- `web/src/dil/DilWidgetFrame.tsx` 导出默认/具名组件 `DilWidgetFrame`：
+  ```ts
+  export interface DilWidgetFrameProps {
+    widgetHash: string;
+    coverSrc: string;
+    alt?: string;
+  }
+  export function DilWidgetFrame(props: DilWidgetFrameProps): JSX.Element;
+  ```
+- 沙箱 `<iframe sandbox="allow-scripts" srcDoc={...}>` 与宿主 `postMessage` 协议：
+  - 沙箱 → 宿主：`{ type: 'dil:resize', id, height }`、`{ type: 'dil:error', id, message }`
+  - 宿主 → 沙箱：`{ type: 'dil:theme', theme: 'light' | 'dark' }`
+- 组件顶部工具栏展示标题与状态圆点，右侧提供「切回静态图 / 恢复实时渲染」按钮；拉取失败或沙箱报错时自动降级为封面图并给出简洁提示。
+
