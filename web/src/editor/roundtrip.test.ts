@@ -43,6 +43,18 @@ describe('Markdown 往返', () => {
   }
 });
 
+describe('交互组件（widget）', () => {
+  it('纯交互组件原样往返', () => {
+    const src = '![git commit 演示](media/aaaa1111bbbb2222.png#widget=0123456789abcdef)';
+    expect(roundtrip(src)).toBe(src);
+  });
+
+  it('上下带文字、马克笔和挖空的卡片完整保留组件与文字格式', () => {
+    const src = '前文 ==重点==\n\n![演示](media/a.png#widget=0123456789abcdef)\n\n后文 {{挖空}}';
+    expect(roundtrip(src)).toBe(src);
+  });
+});
+
 describe('空行', () => {
   const toMd = (html: string) => {
     const ed = new Editor({ extensions: editorExtensions(), content: html });

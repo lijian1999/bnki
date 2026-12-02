@@ -37,3 +37,9 @@
 | 2026-12-02 | t17-dil-v15-re（REA 7.0.0 建档 + DIL v15 提取） | 逆向分析与文档 | low | 部分完成（生成 rea-evidence.json） | 69 轮 / 10.2 分 / 26849 tok；第一步 REA 建档（425 KB）一次成功，但卡在被截断的对话 JSON 上耗尽上下文，未输出 catalog.json 和报告 |
 | 2026-12-02 | t17b-dil-v15-catalog（提取 DIL v15 全量组件字典与人话版报告） | 逆向分析与文档 | low | DONE，小修后通过 | 54 轮 / 8.3 分 / 28308 tok；提取 79 组件、10 API、28 SVG 标签且 100% 覆盖样本。验收发现两处小偏差：正文占位符 `commit-id`/`escape` 被误算成组件、第 5 节体验建议未结合 bnki 现有架构，编排者直接修正并补充真实 `bold`/`label` |
 | 2026-12-02 | DIL v15 逆向摸底批次小结 | - | - | - | 编排者侧合计 568.4 万 token（缓存读 97%）、平均上下文 19.6 万；探查与抓取占 50.7%、读文档 18.4%、派工等待 17.8%。教训：派工前务必对大 JSON 输入跑一次 `JSON.parse` 校验，避免本地模型在损坏输入上空转 |
+| 2026-12-02 | 交互原型（`prototype/dil-widget-preview.html`）、`AGENTS.md`、`contracts.md` §6、`shared/src/widget.ts` 骨架 | 编排者直接改 | - | 完成 | 用户要求先看原型再动源码，用《Git学习摸底》4 张真实卡片做单文件可交互原型，一次确认 |
+| 2026-12-02 | t18b-dil-compiler（DIL 模板编译器 + `#widget=` Markdown 插件） | 共享编译/解析 | low (spark-int4) | 部分完成，编排者收尾 | 9 轮 / 18.3 分 / 42584 tok；完成 `compiler.ts` 主体后写测试前中断。编排者通读修掉 3 处边界 bug（字符串属性引号、无 else 单分支 `#if`、顶层空白节点），补 `plugins.ts` 与测试，54/54 全过 |
+| 2026-12-02 | t19-chatgpt-widget-import（ChatGPT 导入交互+静态图示组件） | 后端导入器 | low (spark-int4) | DONE，一次过 | 75 轮 / 27.2 分 / 58676 tok；自动发现 `image/svg+xml` mime 映射和标题剥离 `{#each}` 模板指令，33 tests 全过，真实对话 50 卡导出 72 组件、0 fallback/0 mismatch |
+| 2026-12-02 | t20-dil-sandbox（67 组件离线沙箱 + 10 API + 图标 + `DilWidgetFrame`） | 前端沙箱引擎 | low (spark-int4) | DONE，小修后通过 | 122 轮 / 55.8 分 / 152392 tok；30 tests 全过、零 `allow-same-origin`；编排者验收时顺手把 `padding` 数字刻度对齐 Tailwind 4px |
+| 2026-12-02 | t21-web-integration（学习弹窗真交互 + 编辑器积木保护 + 列表页角标） | 前端页面接入 | low (sushi-local DeepSeek) | DONE，一次过 | 22 轮 / 3.1 分 / 15988 tok；本机 Sushi DeepSeek 极快且稳，主动处理了 `dilWidget` 旁空段落往返残留问题，218 web tests + build 全过 |
+| 2026-12-02 | DIL 交互组件接入批次小结 | - | - | - | 编排者侧合计 812.5 万 token（缓存读 94%）、平均上下文 13.3 万；派工等待占 26.7%、回复思考 18.0%、读代码 17.4%、浏览器子代理仅 2.5%。发现：本机 `sushi-local`（DeepSeek-V4.1-Flash）比 Spark 快近 10 倍，后续任务优先用 `sushi-local` |

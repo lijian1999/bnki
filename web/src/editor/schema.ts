@@ -9,6 +9,7 @@ import Code from '@tiptap/extension-code';
 import { TableKit } from '@tiptap/extension-table';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight';
+import { formatWidgetSrc } from '@bnki/shared';
 import { createLowlight, common } from 'lowlight';
 import { MarkdownSerializer, type MarkdownSerializerState } from 'prosemirror-markdown';
 import type { Node as PMNode } from '@tiptap/pm/model';
@@ -101,6 +102,68 @@ export const MathBlock = Node.create({
   addNodeView: () => ({ node }) => ({ dom: katexView(node.attrs.tex, true, 'div') }),
 });
 
+// 交互/图示组件：整块不可拆碎的原子积木，序列化时完整保留 `![alt](media/...#widget=<hash>)`
+export const DilWidget = Node.create({
+  name: 'dilWidget',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: false,
+  addAttributes: () => ({
+    widget: { default: '' },
+    cover: { default: '' },
+    alt: { default: '' },
+  }),
+  parseHTML: () => [
+    {
+      tag: 'div.dil-widget-node[data-widget]',
+      getAttrs: (el) => {
+        const dom = el as HTMLElement;
+        return {
+          widget: dom.getAttribute('data-widget') || '',
+          cover: dom.getAttribute('data-cover') || '',
+          alt: dom.getAttribute('data-alt') || '',
+        };
+      },
+    },
+  ],
+  renderHTML: ({ node }) => [
+    'div',
+    {
+      class: 'dil-widget-node',
+      'data-widget': node.attrs.widget,
+      'data-cover': node.attrs.cover,
+      'data-alt': node.attrs.alt,
+    },
+    ['img', { src: formatWidgetSrc(String(node.attrs.cover || ''), String(node.attrs.widget || '')), alt: node.attrs.alt || '' }],
+  ],
+  addNodeView: () => ({ node }) => {
+    const alt = String(node.attrs.alt || '');
+    const dom = document.createElement('div');
+    dom.className = 'dil-widget-atom';
+
+    const head = document.createElement('div');
+    head.className = 'dil-widget-atom-head';
+    const label = document.createElement('span');
+    label.textContent = '🧩 可交互组件（整体保护）';
+    head.appendChild(label);
+    if (alt) {
+      const title = document.createElement('span');
+      title.className = 'dil-widget-atom-title';
+      title.textContent = alt;
+      head.appendChild(title);
+    }
+
+    const img = document.createElement('img');
+    img.src = String(node.attrs.cover || '');
+    img.alt = alt;
+
+    dom.appendChild(head);
+    dom.appendChild(img);
+    return { dom };
+  },
+});
+
 // 任务列表：renderMarkdown 输出 <ul><li class="task"><input type="checkbox" disabled [checked]> x</li></ul>
 const BTaskList = TaskList.extend({
   parseHTML: () => [
@@ -152,6 +215,8 @@ export function editorExtensions(): AnyExtension[] {
     FontSize,
     MathInline,
     MathBlock,
+    // 放在 Image 之前，保证交互组件节点优先匹配
+    DilWidget,
     Image.configure({ inline: true }),
     TableKit,
     BTaskList,
@@ -172,6 +237,13 @@ function hasTextAround(parent: PMNode, index: number): boolean {
     if (i > index) after = true;
   });
   return before && after;
+}
+
+/** 空行紧挨着交互组件时，多半是 `<p><div class="dil-widget-node">` 被 HTML 解析拆开留下的空段落，不该存成 `<br>` */
+function besideWidget(parent: PMNode, index: number): boolean {
+  const prev = index > 0 ? parent.child(index - 1) : null;
+  const next = index + 1 < parent.childCount ? parent.child(index + 1) : null;
+  return prev?.type.name === 'dilWidget' || next?.type.name === 'dilWidget';
 }
 
 const attr = (k: string, v: unknown) => (v ? ` ${k}="${v}"` : '');
@@ -198,7 +270,7 @@ const serializer = new MarkdownSerializer(
     // 空段落是用户特意留的空行，存成 <br> 才能原样回来；文档首尾的空段落丢掉
     paragraph: (s, n, parent, index) => {
       if (isBlank(n)) {
-        if (parent.type.name === 'doc' && !hasTextAround(parent, index)) return;
+        if (parent.type.name === 'doc' && (!hasTextAround(parent, index) || besideWidget(parent, index))) return;
         s.write('<br>');
       } else {
         s.renderInline(n);
@@ -249,6 +321,12 @@ const serializer = new MarkdownSerializer(
     mathInline: (s, n) => s.write('$' + n.attrs.tex + '$'),
     mathBlock: (s, n) => {
       s.write('$$\n' + n.attrs.tex + '\n$$');
+      s.closeBlock(n);
+    },
+    dilWidget: (s, n) => {
+      const cover = String(n.attrs.cover || '').replace(/^\/media\//, 'media/');
+      const src = formatWidgetSrc(cover, String(n.attrs.widget || ''));
+      s.write(`![${s.esc(String(n.attrs.alt || ''))}](${src})`);
       s.closeBlock(n);
     },
     table: (s, n) => {

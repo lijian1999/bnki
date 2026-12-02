@@ -518,3 +518,22 @@ kbd { font: 12px ui-monospace, Menlo, monospace; background: var(--panel-2); bor
 .dialog.mindmap-dialog { width: min(1000px, calc(100vw - 60px)); max-width: none; }
 .dialog.tts-prefs-dialog { width: min(620px, calc(100vw - 32px)); max-width: none; }
 .set-row .seg { flex-shrink: 0; }
+
+/* ---------- 交互组件（widget） ---------- */
+/* 列表页 / 静态预览：封面图 + 右上角可交互角标（不加载 iframe） */
+.md .widget-wrap { position: relative; display: block; margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel-2); }
+.md .widget-wrap img { display: block; width: 100%; margin: 0; }
+.md .widget-badge {
+  position: absolute; top: 8px; right: 8px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  background: rgba(59, 130, 246, 0.92); color: #fff; pointer-events: none; line-height: 1.5;
+}
+:root[data-theme="dark"] .md .widget-badge { background: rgba(59, 130, 246, 0.85); color: #fff; }
+
+/* 编辑器里的交互组件积木：整体保护、不可拆碎 */
+.dil-widget-atom { border: 1.5px dashed var(--line-2); border-radius: 12px; padding: 10px 12px; margin: 10px 0; background: var(--panel-2); user-select: none; }
+.ProseMirror-selectednode .dil-widget-atom, .dil-widget-atom:hover { border-color: var(--accent); }
+.dil-widget-atom-head { font-size: 12px; color: var(--text-2); margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+.dil-widget-atom img { border-radius: 8px; display: block; max-width: 100%; }
+
+/* 学习弹窗中的交互组件容器 */
+.widget-host-block { margin: 12px 0; }

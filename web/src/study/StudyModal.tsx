@@ -7,13 +7,13 @@ import {
   dueCutoff, previews, relTime, resolveStudyCfg, schedCfgFor,
   type CardItem, type CardState, type ID, type Item, type QueueEntry, type Rating, type StudyCfg, type StudyContent,
 } from '@bnki/shared';
-import { renderMarkdown } from '@bnki/shared/markdown';
 import { api } from '../api';
 import { invalidateDeck, useDeck, useDecks, useItems, useSettings } from '../queries';
 import { useUI, type StudyTarget } from '../store';
 import { Modal } from '../ui/Modal';
 import { openMenu } from '../ui/menu';
 import { toast } from '../ui/toast';
+import { WidgetRichText } from '../ui/WidgetRichText';
 import { fmtMDHM } from '../format';
 import { canSpeak, hideClozes, ttsText, utter } from '../tts';
 import { customTimeMenu, studyMenu, type StudyOps } from './studyMenus';
@@ -641,11 +641,11 @@ function StudyView(props: { target: StudyTarget }): JSX.Element | null {
                   </>
                 ) : card.cardType === 'qa' ? (
                   <>
-                    <div className="q-part md" dangerouslySetInnerHTML={{ __html: renderMarkdown(qSrc) }} />
+                    <WidgetRichText className="q-part md" markdown={qSrc} />
                     {card.hint && !flip ? (
                       <div className="hint-box">
                         {view.hint && !view.hideHint ? (
-                          <div className="hint-shown md" dangerouslySetInnerHTML={{ __html: renderMarkdown(card.hint) }} />
+                          <WidgetRichText className="hint-shown md" markdown={card.hint} />
                         ) : (
                           <button className="hint-btn" onClick={() => setView((v) => ({ ...v, hint: true, hideHint: false }))}>
                             💡 点击显示提示（H）
@@ -656,7 +656,7 @@ function StudyView(props: { target: StudyTarget }): JSX.Element | null {
                     {view.ans ? (
                       <>
                         <hr className="ans-sep" />
-                        <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(aSrc) }} />
+                        <WidgetRichText className="md" markdown={aSrc} />
                       </>
                     ) : (
                       <div className="show-ans">
@@ -665,7 +665,7 @@ function StudyView(props: { target: StudyTarget }): JSX.Element | null {
                     )}
                   </>
                 ) : (
-                  <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(card.front) }} />
+                  <WidgetRichText className="md" markdown={card.front} />
                 )}
               </div>
               <div className="study-foot">
