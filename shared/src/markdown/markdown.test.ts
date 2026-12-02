@@ -173,4 +173,19 @@ describe('markdown 扩展渲染', () => {
     expect(html).toContain('class="cloze"');
     expect(html).not.toContain('<p>');
   });
+
+  it('带 #widget= 的图片输出交互组件占位包装，编辑器模式输出原子节点标记', () => {
+    expect(renderMarkdown('![](media/a.png)')).toContain('<img src="/media/a.png" alt="">');
+    const html = renderMarkdown('![演示](media/a.png#widget=0123456789abcdef)');
+    expect(html).toContain('class="widget-wrap"');
+    expect(html).toContain('data-widget="0123456789abcdef"');
+    expect(html).toContain('data-cover="/media/a.png"');
+    expect(html).toContain('class="widget-badge"');
+
+    const edHtml = renderMarkdown('![演示](media/a.png#widget=0123456789abcdef)', { editor: true });
+    expect(edHtml).toContain('class="dil-widget-node"');
+    expect(edHtml).toContain('data-widget="0123456789abcdef"');
+    expect(edHtml).toContain('data-cover="/media/a.png"');
+    expect(edHtml).toContain('data-alt="演示"');
+  });
 });

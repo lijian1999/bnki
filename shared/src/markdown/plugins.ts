@@ -1,6 +1,7 @@
 /** bnki 的 markdown-it 扩展：挖空、马克笔、公式、任务列表、图片/链接改写、白名单 HTML。 */
 import katex from 'katex';
 import type MarkdownIt from 'markdown-it';
+import { parseWidgetSrc } from '../widget';
 
 /** 卡片链接的协议前缀，点击后由前端跳到那张卡 */
 const CARD_LINK = 'bnki://card/';
@@ -259,13 +260,23 @@ function firstInlineOf(tokens: ReturnType<MarkdownIt['parse']>, start: number) {
   return undefined;
 }
 
-/** `media/` 开头的图片走本地路径，其余原样 */
+/** `media/` 开头的图片走本地路径，带 `#widget=` 的输出交互组件占位包装，其余原样 */
 function addImage(md: MarkdownIt): void {
-  md.renderer.rules.image = (tokens, idx) => {
+  md.renderer.rules.image = (tokens, idx, _options, env: { editor?: boolean } | undefined) => {
     const token = tokens[idx];
     const raw = token.attrGet('src') ?? '';
-    const src = raw.startsWith('media/') ? `/${raw}` : raw;
-    return `<img src="${md.utils.escapeHtml(src)}" alt="${md.utils.escapeHtml(token.content)}">`;
+    const alt = token.content;
+    const { coverSrc: rawCover, widgetHash } = parseWidgetSrc(raw);
+    const fullSrc = raw.startsWith('media/') ? `/${raw}` : raw;
+    if (!widgetHash) {
+      return `<img src="${md.utils.escapeHtml(fullSrc)}" alt="${md.utils.escapeHtml(alt)}">`;
+    }
+    const coverSrc = rawCover.startsWith('media/') ? `/${rawCover}` : rawCover;
+    const esc = md.utils.escapeHtml;
+    if (env?.editor) {
+      return `<div class="dil-widget-node" data-widget="${esc(widgetHash)}" data-cover="${esc(coverSrc)}" data-alt="${esc(alt)}"><img src="${esc(fullSrc)}" alt="${esc(alt)}"></div>`;
+    }
+    return `<span class="widget-wrap" data-widget="${esc(widgetHash)}" data-cover="${esc(coverSrc)}"><img src="${esc(fullSrc)}" alt="${esc(alt)}" data-widget="${esc(widgetHash)}"><span class="widget-badge">可交互</span></span>`;
   };
 }
 

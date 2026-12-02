@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { buildApp } from '../app';
 import type { Ctx } from '../app';
 
@@ -76,6 +77,31 @@ const CHOICE = `<box gap={2}>
   </row>
 </box>`;
 
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+const PNG_DATA_URL = `data:image/png;base64,${PNG.toString('base64')}`;
+const PNG_HASH = createHash('sha256').update(PNG).digest('hex').slice(0, 16);
+
+/** 卡片 Markdown 里的组件引用：封面路径 + 组件哈希。 */
+function widgetRefs(front: string): { cover: string; hash: string }[] {
+  return [...front.matchAll(/!\[[^\]]*\]\((media\/[^)\s]+)#widget=([0-9a-f]{16})\)/g)].map((m) => ({
+    cover: m[1],
+    hash: m[2],
+  }));
+}
+
+/** 读取落盘的组件档案。 */
+function readWidget(hash: string): Record<string, unknown> {
+  return JSON.parse(fs.readFileSync(path.join(tmpDir, 'media', `${hash}.widget.json`), 'utf8')) as Record<string, unknown>;
+}
+
+/** media 目录里的文件名列表。 */
+function mediaFiles(): string[] {
+  return fs.readdirSync(path.join(tmpDir, 'media'));
+}
+
 const MARKDOWN = `## 一、标题
 
 **加粗** 和 \`行内代码\`。
@@ -96,14 +122,8 @@ ${DIAGRAM}
 ${CHOICE}`;
 
 describe('POST /api/import/chatgpt', () => {
-  it('带网页截图导入：图示用截图，不再重画', async () => {
+  it('带网页截图导入：图示用截图当组件封面，不再重画', async () => {
     const deckId = insertDeck();
-    // 1x1 白色 PNG（真实截图的最小替身）
-    const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-      'base64',
-    );
-    const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
     const conv = conversation([DIAGRAM]);
     const messageId = 'a0';
     const res = await app.inject({
@@ -113,20 +133,35 @@ describe('POST /api/import/chatgpt', () => {
         deckId,
         source: 'json',
         conversation: conv,
-        images: [{ messageId, domIndex: 0, type: 'component', dataUrl }],
+        images: [{ messageId, domIndex: 0, type: 'component', dataUrl: PNG_DATA_URL }],
       },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ cards: 1, media: 1, fallback: 0 });
+    expect(res.json()).toMatchObject({ cards: 1, media: 1, fallback: 0, widgets: 1, mismatch: 0 });
 
     const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
-    expect(front).toMatch(/!\[\]\(media\/[0-9a-f]{16}\.png\)/);
-    expect(front).not.toMatch(/!\[\]\(media\/[0-9a-f]{16}\.svg\)/);
+    const ref = widgetRefs(front)[0];
+    expect(ref).toBeTruthy();
+    // 截图直接当封面，后面挂上组件哈希
+    expect(ref.cover).toBe(`media/${PNG_HASH}.png`);
+    expect(front).not.toMatch(/!\[\]\(media\/[0-9a-f]{16}\.svg\)/); // 不会再画一份 SVG 兜底
 
-    const media = ctx.db.prepare('SELECT * FROM media').all() as any[];
-    expect(media.length).toBe(1);
-    expect(media[0].mime).toBe('image/png');
-    expect(fs.existsSync(path.join(tmpDir, media[0].path))).toBe(true);
+    // 组件档案跟着媒体一起落到 media/，media 表里图片和档案各记一行
+    expect(fs.existsSync(path.join(tmpDir, 'media', `${ref.hash}.widget.json`))).toBe(true);
+    const media = ctx.db.prepare('SELECT * FROM media ORDER BY mime').all() as any[];
+    expect(media.length).toBe(2);
+    const pngRow = media.find((m) => m.mime === 'image/png');
+    const jsonRow = media.find((m) => m.mime === 'application/json');
+    expect(pngRow.path).toBe(`media/${PNG_HASH}.png`);
+    expect(jsonRow.path).toBe(`media/${ref.hash}.widget.json`);
+    expect(fs.existsSync(path.join(tmpDir, pngRow.path))).toBe(true);
+    expect(fs.existsSync(path.join(tmpDir, jsonRow.path))).toBe(true);
+
+    const payload = readWidget(ref.hash);
+    expect(payload.version).toBe(1);
+    expect(payload.kind).toBe('static'); // 纯图示，没有 useState 也没有事件
+    expect((payload.source as string).startsWith('<box')).toBe(true);
+    expect(payload.tags).toContain('box');
   });
 
   it('块公式转成 $$…$$，不截图', async () => {
@@ -295,7 +330,7 @@ describe('POST /api/import/chatgpt', () => {
     expect(front).toContain('flowchart TD');
   });
 
-  it('每条 AI 回答一张笔记卡，Markdown 保留，图示采集不到时退化成文字', async () => {
+  it('每条 AI 回答一张笔记卡，Markdown 保留，可离线图示存成组件并自动生成封面', async () => {
     const deckId = insertDeck();
     const res = await app.inject({
       method: 'POST',
@@ -303,7 +338,7 @@ describe('POST /api/import/chatgpt', () => {
       payload: { deckId, source: 'json', conversation: conversation([MARKDOWN]) },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ cards: 1, media: 0, fallback: 1 });
+    expect(res.json()).toMatchObject({ cards: 1, media: 0, fallback: 0, widgets: 1, mismatch: 0 });
 
     const items = ctx.db.prepare(`SELECT * FROM items WHERE deck_id = ? AND kind = 'card' ORDER BY position`).all(deckId) as any[];
     expect(items.length).toBe(1);
@@ -318,14 +353,23 @@ describe('POST /api/import/chatgpt', () => {
     expect(front).toContain('| 命令 | 效果 |');
     expect(front).toContain('```bash\ndocker ps\n```');
 
-    // 采集不到：退化成文字，不画空 SVG
-    expect(front).not.toMatch(/media\//);
-    expect(front).toContain('运行关系示意');
-    expect(front).toContain('宿主机终端');
-    expect(front).toContain('Docker 容器');
-    expect(front).toContain('Bash 进程');
-    expect(front).toContain('容器主进程 PID 1');
-    expect(front).toContain('当前终端连接到容器内的 Bash');
+    // 采集不到：不再退化成一团乱文字，整块存成组件，服务端自动生成静态 SVG 封面
+    const refs = widgetRefs(front);
+    expect(refs.length).toBe(1);
+    expect(refs[0].cover).toMatch(/^media\/[0-9a-f]{16}\.svg$/);
+    const payload = readWidget(refs[0].hash);
+    expect(payload.kind).toBe('static');
+    expect((payload.source as string).startsWith('<box')).toBe(true);
+    // 原来靠退化文字保留的内容全在组件源码里，一个子都没丢
+    const source = payload.source as string;
+    expect(source).toContain('运行关系示意');
+    expect(source).toContain('宿主机终端');
+    expect(source).toContain('Docker 容器');
+    expect(source).toContain('Bash 进程');
+    expect(source).toContain('容器主进程 PID 1');
+    expect(source).toContain('当前终端连接到容器内的 Bash');
+    expect(payload.tags).toContain('box');
+    expect(payload.tags).toContain('caption');
 
     // 选择题保留静态文字
     expect(front).toContain('A. 只关闭 Bash，容器仍然运行。');
@@ -334,9 +378,12 @@ describe('POST /api/import/chatgpt', () => {
     expect(front).not.toContain('<box');
     expect(front).not.toContain('<radio');
     expect(front).not.toContain('<button');
+    expect(front).not.toContain('{@body');
 
-    // 不再生成 SVG 兜底文件
-    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get() as any).toEqual({ n: 0 });
+    // 只多了一个组件档案和一个自动生成的封面图
+    expect(mediaFiles().filter((f) => f.endsWith('.widget.json')).length).toBe(1);
+    expect(mediaFiles().filter((f) => f.endsWith('.svg')).length).toBe(1);
+    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get() as any).toEqual({ n: 2 });
   });
 
   it('截图数和视觉节点数不一致时报告 mismatch', async () => {
@@ -346,8 +393,8 @@ describe('POST /api/import/chatgpt', () => {
       'base64',
     );
     const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
-    // 两个视觉节点（两个 box），只给一张截图
-    const text = '<box gap={1}>甲</box>\n\n<box gap={1}>乙</box>';
+    // 两个视觉节点：可离线的 box（自己会保证有封面）+ 必须靠截图的三档 chart，只给一张截图
+    const text = '<box gap={1}>甲</box>\n\n<chart type="bar">乙</chart>';
     const res = await app.inject({
       method: 'POST',
       url: '/api/import/chatgpt',
@@ -364,8 +411,9 @@ describe('POST /api/import/chatgpt', () => {
     expect(body.issues.length).toBe(1);
     expect(body.issues[0].visualNodes).toBe(2);
     expect(body.issues[0].componentImages).toBe(1);
-    // 缺的那张退化成文字，不丢内容
+    // 可离线的 box 用上了那张截图，三档的 chart 退化成本身文字，内容不丢
     const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(widgetRefs(front).length).toBe(1);
     expect(front).toContain('乙');
   });
 
@@ -397,7 +445,7 @@ describe('POST /api/import/chatgpt', () => {
     expect(body.mismatch).toBe(0);
     expect(body.fallback).toBe(0);
     const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
-    expect(front.match(/!\[\]\(media\//g)?.length).toBe(3);
+    expect(front.match(/!\[[^\]]*\]\(media\//g)?.length).toBe(3);
     expect(front).not.toContain('〔图示未采集〕');
   });
 
@@ -422,14 +470,16 @@ describe('POST /api/import/chatgpt', () => {
     const before = ctx.db.prepare(`SELECT id, front, updated_at FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any;
     const second = await app.inject({ method: 'POST', url: '/api/import/chatgpt', payload: { deckId, source: 'json', conversation: conv } });
     expect(second.statusCode).toBe(200);
-    expect(second.json()).toMatchObject({ cards: 1, media: 0, fallback: 1 });
+    expect(second.json()).toMatchObject({ cards: 1, media: 0, fallback: 0, widgets: 1 });
 
     const items = ctx.db.prepare(`SELECT id, front, updated_at FROM items WHERE deck_id = ? AND kind = 'card'`).all(deckId) as any[];
     expect(items.length).toBe(1);
     expect(items[0].id).toBe(before.id);
     expect(items[0].front).toBe(before.front);
     expect(items[0].updated_at).toBe(before.updated_at);
-    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get() as any).toEqual({ n: 0 });
+    // 组件档案 + 自动封面，第二次导入不会多出新文件
+    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get() as any).toEqual({ n: 2 });
+    expect(mediaFiles().filter((f) => f.endsWith('.widget.json')).length).toBe(1);
     expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM edit_logs WHERE action = ?').get('update') as any).toEqual({ n: 0 });
   });
 
@@ -443,7 +493,7 @@ describe('POST /api/import/chatgpt', () => {
 
     const second = await app.inject({ method: 'POST', url: '/api/import/chatgpt', payload: { deckId, source: 'json', conversation: conv } });
     expect(second.statusCode).toBe(200);
-    expect(second.json()).toMatchObject({ cards: 1, media: 0, fallback: 1 });
+    expect(second.json()).toMatchObject({ cards: 1, media: 0, fallback: 0 });
     const after = ctx.db.prepare(`SELECT front FROM items WHERE id = ?`).get(card.id) as any;
     expect(after.front).toBe('用户改过的内容');
   });
@@ -584,7 +634,7 @@ rosbag info [选项] <bag文件路径>
     expect(front).toContain('a < b > c');
     expect(front).toContain('### 3. play：回放');
     expect(front).toContain('回放正文还在。');
-    expect(front).toMatch(/!\[\]\(media\/[0-9a-f]{16}\.png\)/);
+    expect(front).toMatch(/!\[[^\]]*\]\(media\/[0-9a-f]{16}\.png#widget=[0-9a-f]{16}\)/);
   });
 
   it('多行 {@body} 与 {#each}/{#if} 驱动的选择题正确展开，不泄露模板代码', async () => {
@@ -760,5 +810,168 @@ const questions = [
       payload: { deckId, source: 'json', conversation: { conversation_id: 'x', messages: [] } },
     });
     expect(res.statusCode).toBe(400);
+  });
+
+  it('带网页截图的交互块：截图当封面 + .widget.json 组件档案', async () => {
+    const deckId = insertDeck();
+    const text = `先看这个交互块：
+
+{@body const [committed,setCommitted]=DIL.useState(false)}
+<card>
+  <svg width="160" height="80" viewBox="0 0 160 80"><rect x="1" y="1" width="158" height="78" rx="8" fill="none" stroke="rgb(2,133,255)"/></svg>
+  <button onClick={() => setCommitted(true)}>git commit</button>
+</card>
+
+结束。`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: {
+        deckId,
+        source: 'json',
+        conversation: conversation([text]),
+        images: [{ messageId: 'a0', domIndex: 0, type: 'component', dataUrl: PNG_DATA_URL }],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.cards).toBe(1);
+    expect(body.widgets).toBeGreaterThanOrEqual(1);
+    expect(body.fallback).toBe(0);
+    expect(body.mismatch).toBe(0);
+    expect(body.issues).toEqual([]);
+
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    const refs = widgetRefs(front);
+    expect(refs.length).toBe(1);
+    // 封面就是那张网页截图，后面挂着组件哈希
+    expect(refs[0].cover).toBe(`media/${PNG_HASH}.png`);
+
+    const widgetFile = path.join(tmpDir, 'media', `${refs[0].hash}.widget.json`);
+    expect(fs.existsSync(widgetFile)).toBe(true);
+    const payload = readWidget(refs[0].hash);
+    expect(payload.version).toBe(1);
+    expect(payload.kind).toBe('interactive');
+    expect((payload.bodies as string[]).some((b) => b.includes('useState'))).toBe(true);
+    expect((payload.source as string).startsWith('<card')).toBe(true);
+    expect(payload.tags).toEqual(expect.arrayContaining(['card', 'button', 'svg']));
+    expect(payload.messageId).toBe('a0');
+    // 内容不再退化成文字
+    expect((payload.source as string)).toContain('git commit');
+
+    const get = await app.inject({ method: 'GET', url: `/media/${refs[0].hash}.widget.json` });
+    expect(get.statusCode).toBe(200);
+    expect(JSON.parse(get.body)).toEqual(payload);
+  });
+
+  it('纯 JSON 无截图：交互块与静态图示块都生成组件档案与 SVG 占位封面', async () => {
+    const deckId = insertDeck();
+    const text = `先看交互块：
+
+<box gap={2}>
+  <switch checked={on} onChange={setOn}/>
+  <text>显示全部隐藏命令</text>
+</box>
+
+再看静态图示：
+
+<box>
+  <svg width="80" height="40" viewBox="0 0 80 40"><circle cx="40" cy="20" r="14" fill="rgba(2,133,255,0.15)" stroke="rgb(2,133,255)"/></svg>
+</box>
+
+结束。`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]), images: [] },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ cards: 1, media: 0, fallback: 0, widgets: 2, mismatch: 0 });
+    expect(body.issues).toEqual([]);
+
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    const refs = widgetRefs(front);
+    expect(refs.length).toBe(2);
+    for (const ref of refs) expect(ref.cover).toMatch(/^media\/[0-9a-f]{16}\.svg$/);
+    // Markdown 里只剩图片引用，没有残留的 DIL 标签
+    expect(front).not.toMatch(/<(box|svg|button|circle|switch|text)\b/);
+    expect(front).not.toContain('{@body');
+    expect(front).toContain('先看交互块：');
+    expect(front).toContain('结束。');
+
+    expect(mediaFiles().filter((f) => f.endsWith('.widget.json')).length).toBe(2);
+    expect(mediaFiles().filter((f) => f.endsWith('.svg')).length).toBe(2);
+    const kinds = refs.map((r) => readWidget(r.hash).kind).sort();
+    expect(kinds).toEqual(['interactive', 'static']);
+    const interactive = readWidget(refs.find((r) => readWidget(r.hash).kind === 'interactive')!.hash);
+    expect((interactive.source as string)).toContain('onChange');
+    expect(interactive.tags).toEqual(expect.arrayContaining(['box', 'switch']));
+    expect((interactive.bodies as string[])).toEqual([]); // 没带 {@body}，事件属性与 switch 已足够判定为交互
+    const staticPayload = readWidget(refs.find((r) => readWidget(r.hash).kind === 'static')!.hash);
+    expect(staticPayload.bodies).toEqual([]);
+    expect(staticPayload.tags).toEqual(expect.arrayContaining(['box', 'svg']));
+  });
+
+  it('三档不可离线组件（chart）不转组件，继续走截图/退化逻辑', async () => {
+    const deckId = insertDeck();
+    const text = `下面的图需要联网：
+
+<box gap={2}>
+  <chart type="bar" series={["甲","乙"]}/>
+  <text>数据来自设备</text>
+</box>
+
+结束。`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]), images: [] },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.widgets).toBe(0);
+    expect(body.fallback).toBe(1);
+    expect(body.mismatch).toBe(1);
+    expect(mediaFiles().filter((f) => f.endsWith('.widget.json'))).toEqual([]);
+
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).not.toContain('#widget=');
+    expect(front).not.toMatch(/media\//);
+    expect(front).toContain('数据来自设备');
+    expect(front).toContain('下面的图需要联网：');
+  });
+
+  it('同一对话连续导入两次：卡片不翻倍，组件哈希一致井复用', async () => {
+    const deckId = insertDeck();
+    const text = `结构图示：
+
+<box radius="lg" border padding={3}>
+  <svg width="80" height="40" viewBox="0 0 80 40"><rect x="2" y="2" width="76" height="36" rx="6" fill="none" stroke="rgba(0,0,0,0.2)"/></svg>
+</box>
+
+结束。`;
+    const conv = conversation([text]);
+    const first = await app.inject({ method: 'POST', url: '/api/import/chatgpt', payload: { deckId, source: 'json', conversation: conv } });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ cards: 1, widgets: 1, fallback: 0 });
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    const firstRefs = widgetRefs(front);
+    expect(firstRefs.length).toBe(1);
+
+    const second = await app.inject({ method: 'POST', url: '/api/import/chatgpt', payload: { deckId, source: 'json', conversation: conv } });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toMatchObject({ cards: 1, widgets: 1, fallback: 0 });
+
+    const items = ctx.db.prepare(`SELECT id, front FROM items WHERE deck_id = ? AND kind = 'card'`).all(deckId) as any[];
+    expect(items.length).toBe(1);
+    expect(items[0].front).toBe(front);
+    const again = widgetRefs(items[0].front);
+    expect(again[0].hash).toBe(firstRefs[0].hash);
+    expect(again[0].cover).toBe(firstRefs[0].cover);
+    // 组件档案与封面都只有一份
+    expect(mediaFiles().filter((f) => f.endsWith('.widget.json')).length).toBe(1);
+    expect(mediaFiles().filter((f) => f.endsWith('.svg')).length).toBe(1);
+    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get() as any).toEqual({ n: 2 });
   });
 });

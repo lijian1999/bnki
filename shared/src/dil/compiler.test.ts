@@ -1,0 +1,204 @@
+import { describe, expect, it } from 'vitest';
+import { compileDilTemplate } from './compiler';
+
+interface VNode {
+  tag: string | symbol;
+  props: Record<string, unknown> | null;
+  children: unknown[];
+}
+
+const FRAG = Symbol('Fragment');
+
+function runCompiled(code: string) {
+  let rootFn: (() => unknown) | null = null;
+  const states: unknown[] = [];
+  let cursor = 0;
+  let tree: unknown = null;
+
+  const DIL = {
+    render(fn: () => unknown) {
+      rootFn = fn;
+      cursor = 0;
+      tree = fn();
+    },
+    useState<T>(init: T | (() => T)): [T, (v: T | ((prev: T) => T)) => void] {
+      const idx = cursor++;
+      if (!(idx in states)) {
+        states[idx] = typeof init === 'function' ? (init as () => T)() : init;
+      }
+      const set = (next: T | ((prev: T) => T)) => {
+        states[idx] = typeof next === 'function' ? (next as (p: T) => T)(states[idx] as T) : next;
+        cursor = 0;
+        tree = rootFn?.();
+      };
+      return [states[idx] as T, set];
+    },
+    useConstants: () => ({}),
+    useAppData: () => ({}),
+  };
+
+  const __dil = {
+    Fragment: FRAG,
+    h(tag: string | symbol, props: Record<string, unknown> | null, ...rawChildren: unknown[]): VNode {
+      const flat: unknown[] = [];
+      const push = (c: unknown) => {
+        if (c === null || c === undefined || typeof c === 'boolean') return;
+        if (Array.isArray(c)) {
+          for (const item of c) push(item);
+        } else {
+          flat.push(c);
+        }
+      };
+      push(rawChildren);
+      return { tag, props, children: flat };
+    },
+    safe<T>(fn: () => T, fallback: T): T {
+      try {
+        return fn();
+      } catch {
+        return fallback;
+      }
+    },
+    each<T>(getList: () => unknown, renderItem: (item: T, index: number) => unknown): unknown[] {
+      let list: unknown;
+      try {
+        list = getList();
+      } catch {
+        return [];
+      }
+      if (!Array.isArray(list)) return [];
+      return list.map((item, i) => renderItem(item as T, i));
+    },
+    mdInline(text: string): VNode {
+      return { tag: '__mdInline', props: null, children: [text] };
+    },
+  };
+
+  const fn = new Function('DIL', '__dil', code);
+  fn(DIL, __dil);
+  return { getTree: () => tree as VNode };
+}
+
+function findAll(node: unknown, pred: (n: VNode) => boolean, out: VNode[] = []): VNode[] {
+  if (!node || typeof node !== 'object') return out;
+  const v = node as VNode;
+  if (pred(v)) out.push(v);
+  for (const c of v.children ?? []) findAll(c, pred, out);
+  return out;
+}
+
+describe('compileDilTemplate', () => {
+  it('编译并执行 git commit 交互模板（useState / #each / #if / 模板字符串 / onClick）', () => {
+    const bodies = ['const [committed,setCommitted]=DIL.useState(false)'];
+    const src = `
+<card gap={3}>
+  <svg viewBox="0 0 340 146" width="100%">
+    {#each ["A","B","C","D"].slice(0,committed?4:3) as v,i}
+      <circle cx={35+i*90} cy="94" r="19" stroke={i===3?"#16a34a":"#64748b"}/>
+      <text x={35+i*90} y="99">{v}</text>
+      {#if i>0}
+        <path d={\`M\${15+i*90} 94 H\${55+(i-1)*90}\`} stroke="currentColor"/>
+      {/if}
+    {/each}
+  </svg>
+  <button block onClick={()=>setCommitted(true)} disabled={committed}>git commit</button>
+</card>`;
+    const code = compileDilTemplate(bodies, src);
+    const { getTree } = runCompiled(code);
+
+    expect(findAll(getTree(), (n) => n.tag === 'circle')).toHaveLength(3);
+    expect(findAll(getTree(), (n) => n.tag === 'path')).toHaveLength(2);
+    const btn = findAll(getTree(), (n) => n.tag === 'button')[0];
+    expect(btn.props?.block).toBe(true);
+    expect(btn.props?.disabled).toBe(false);
+
+    (btn.props?.onClick as () => void)();
+    expect(findAll(getTree(), (n) => n.tag === 'circle')).toHaveLength(4);
+    expect(findAll(getTree(), (n) => n.tag === 'path')).toHaveLength(3);
+    const btnAfter = findAll(getTree(), (n) => n.tag === 'button')[0];
+    expect(btnAfter.props?.disabled).toBe(true);
+  });
+
+  it('编译并执行多分支 3 段切换模板（segmented-control + 对象数组 #each + 多 #if）', () => {
+    const bodies = ['const [step,setStep]=DIL.useState("0")', 'const n=Number(step)'];
+    const src = `
+<card gap={3}>
+  <segmented-control value={step} onChange={setStep} options={[{"label":"初始状态","value":"0"},{"label":"开发新功能","value":"1"},{"label":"修复 Bug","value":"2"}]}/>
+  <svg viewBox="0 0 340 235">
+    {#each [{x:32,y:113,v:"A"},{x:92,y:113,v:"B"},{x:152,y:113,v:"C"}] as p}
+      <circle cx={p.x} cy={p.y} r="15"/>
+    {/each}
+    {#if n>=1}
+      {#each [{x:222,v:"D"},{x:298,v:"E"}] as p}
+        <circle cx={p.x} cy="170" r="16"/>
+      {/each}
+    {/if}
+    {#if n===2}
+      <circle cx="222" cy="55" r="16"/>
+    {/if}
+  </svg>
+</card>`;
+    const code = compileDilTemplate(bodies, src);
+    const { getTree } = runCompiled(code);
+
+    expect(findAll(getTree(), (n) => n.tag === 'circle')).toHaveLength(3);
+    const seg = findAll(getTree(), (n) => n.tag === 'segmented-control')[0];
+    const onChange = seg.props?.onChange as (v: string) => void;
+    onChange('1');
+    expect(findAll(getTree(), (n) => n.tag === 'circle')).toHaveLength(5);
+    onChange('2');
+    expect(findAll(getTree(), (n) => n.tag === 'circle')).toHaveLength(6);
+  });
+
+  it('支持 {:else if} / {:else}、对象字面量属性与布尔简写属性', () => {
+    const bodies = ['const [mode,setMode]=DIL.useState("a")'];
+    const src = `
+<box border style={{color:"red"}}>
+  {#if mode==="a"}
+    <text>分支A</text>
+  {:else if mode==="b"}
+    <text>分支B</text>
+  {:else}
+    <text>其他分支</text>
+  {/if}
+  <button onClick={()=>setMode("b")}>切B</button>
+  <button onClick={()=>setMode("c")}>切C</button>
+</box>`;
+    const { getTree } = runCompiled(compileDilTemplate(bodies, src));
+    expect(getTree().props?.border).toBe(true);
+    expect(getTree().props?.style).toEqual({ color: 'red' });
+    expect(findAll(getTree(), (n) => n.tag === 'text')[0].children).toEqual(['分支A']);
+
+    const [btnB, btnC] = findAll(getTree(), (n) => n.tag === 'button');
+    (btnB.props?.onClick as () => void)();
+    expect(findAll(getTree(), (n) => n.tag === 'text')[0].children).toEqual(['分支B']);
+
+    (btnC.props?.onClick as () => void)();
+    expect(findAll(getTree(), (n) => n.tag === 'text')[0].children).toEqual(['其他分支']);
+  });
+
+  it('非 SVG 文本中的粗体和行内代码走 mdInline，SVG 内文本不走 mdInline', () => {
+    const src = `
+<card>
+  <text>**GitHub 远程仓库** \`git clone\`</text>
+  <svg viewBox="0 0 100 40">
+    <text x="10" y="20">**原样**</text>
+  </svg>
+</card>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const mdNodes = findAll(getTree(), (n) => n.tag === '__mdInline');
+    expect(mdNodes).toHaveLength(1);
+    expect(mdNodes[0].children[0]).toContain('**GitHub 远程仓库**');
+
+    const svg = findAll(getTree(), (n) => n.tag === 'svg')[0];
+    const svgText = findAll(svg, (n) => n.tag === 'text')[0];
+    expect(svgText.children).toEqual(['**原样**']);
+  });
+
+  it('表达式抛异常时由 __dil.safe 兜底不崩溃', () => {
+    const src = `<card><text>{notDefinedVar.foo}</text></card>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const text = findAll(getTree(), (n) => n.tag === 'text')[0];
+    expect(text.children).toEqual(['']);
+  });
+});

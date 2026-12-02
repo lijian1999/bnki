@@ -3,6 +3,13 @@
 // 图示/组件重画成 SVG（foreignObject + HTML，和网页里的盒子、图标、徽章、连接线一致）；
 // 选择题按复制出来的静态文字保留，不做成交互组件。
 import { createHash } from 'node:crypto';
+import {
+  OFFLINE_DIL_TAGS,
+  TIER3_FALLBACK_TAGS,
+  INTERACTIVE_DIL_TAGS,
+  formatWidgetSrc,
+  type DilWidgetPayload,
+} from '@bnki/shared';
 
 /** 组件树节点：文本或 DIL 标签。 */
 export interface DilNode {
@@ -11,6 +18,8 @@ export interface DilNode {
   attrs?: Record<string, DilAttr>;
   children?: DilNode[];
   text?: string;
+  /** 该标签的完整源码（从开始标签到闭合标签），用于整块存成交互/图示组件档案。 */
+  rawSource?: string;
 }
 
 export type DilAttr =
@@ -326,7 +335,7 @@ function mergeAdjacentText(nodes: DilNode[]): void {
 function parseDilWithBodies(src: string): { nodes: DilNode[]; bodies: string[] } {
   const root: DilNode[] = [];
   const bodies: string[] = [];
-  const stack: Array<{ node: DilNode; raw: string; parent: DilNode[] }> = [];
+  const stack: Array<{ node: DilNode; raw: string; parent: DilNode[]; start: number }> = [];
   let i = 0;
   let textStart = 0;
 
@@ -405,14 +414,19 @@ function parseDilWithBodies(src: string): { nodes: DilNode[]; bodies: string[] }
           continue;
         }
         pushText(src.slice(textStart, i));
+        const closed = stack[idx];
+        const closedStart = closed.start;
         unwindFrom(idx + 1);
         stack.length = idx;
+        // 闭合标签也算进源码，组件档案要能还原整块结构。
+        closed.node.rawSource = src.slice(closedStart, end + 1);
       } else {
         pushText(src.slice(textStart, i));
         const node: DilNode = { type: 'tag', tag: parsed.tag, attrs: parsed.attrs, children: [] };
         const parent = stack.length ? stack[stack.length - 1].node.children! : root;
         parent.push(node);
-        if (!parsed.selfClosing) stack.push({ node, raw: rawTag, parent });
+        if (parsed.selfClosing) node.rawSource = src.slice(i, end + 1);
+        else stack.push({ node, raw: rawTag, parent, start: i });
       }
       i = end + 1;
       textStart = i;
@@ -1609,7 +1623,17 @@ export function selectAssistantMessages(conversation: unknown): ChatgptMessage[]
   const conv = conversation as Record<string, unknown>;
   let raw: unknown[] = [];
   if (Array.isArray(conv.messages)) raw = conv.messages;
-  else if (conv.mapping && typeof conv.mapping === 'object') {
+  else if (Array.isArray(conv.assistant_messages)) {
+    // 离线抓下来的对话 JSON：已经是 AI 回答，直接按 { id, text } 读。
+    return (conv.assistant_messages as Record<string, unknown>[])
+      .map((m) => ({
+        id: String(m?.id ?? ''),
+        role: 'assistant',
+        contentType: 'text',
+        text: typeof m?.text === 'string' ? m.text : '',
+      }))
+      .filter((m) => m.text.trim());
+  } else if (conv.mapping && typeof conv.mapping === 'object') {
     raw = Object.values(conv.mapping as Record<string, unknown>)
       .map((v) => (v as Record<string, unknown>)?.message)
       .filter(Boolean);
@@ -1647,6 +1671,13 @@ export interface CapturedImage {
 export interface RenderWithImagesOptions {
   /** 保存采集到的图片字节。 */
   saveMedia: (bytes: Buffer, mime: string) => { path: string; created: boolean };
+  /**
+   * 保存一个可离线组件档案（不传时行为与只截图的旧路线完全一致）。
+   * 返回的 hash 用来在 Markdown 图片路径后面拼 `#widget=<hash>`。
+   */
+  saveWidget?: (payload: DilWidgetPayload) => { hash: string; path: string; created: boolean };
+  /** 当前回答的消息 id，写进组件档案便于溯源。 */
+  messageId?: string;
 }
 
 /** 卡片体检：结构性质检查，不针对某个具体组件。 */
@@ -1665,6 +1696,160 @@ export interface CardReport {
   brokenTables: number;
   /** 源码里有、卡片里找不到的文字段落。 */
   missingText: string[];
+}
+
+// ---------- 可离线组件（widget）提取 ----------
+
+/** 根标签在这些组件里时，即使不在一档/二档名单里也可以整块存成组件。 */
+const WIDGET_ROOT_TAGS = new Set(['svg', 'box', 'card', 'grid', 'row', 'column']);
+
+/** 事件属性：带任何一个就当交互组件处理。 */
+const EVENT_ATTR_RE = /\son(?:Click|Change|Input|Submit|Toggle|Select|Focus|Mouse)?\s*=\s*[{"]/;
+
+/** 收集子树里出现的标签名（去重）。 */
+function collectTagNames(node: DilNode, out: Set<string>): void {
+  if (node.type === 'text') return;
+  if (node.tag) out.add(node.tag);
+  for (const child of node.children ?? []) collectTagNames(child, out);
+}
+
+/** 子树里是否含有必须靠网页截图兜底的三档组件。 */
+function hasTier3Tag(node: DilNode): boolean {
+  if (node.type === 'text') return false;
+  if (node.tag && TIER3_FALLBACK_TAGS.has(node.tag)) return true;
+  return (node.children ?? []).some(hasTier3Tag);
+}
+
+/** 该块能否整块存成离线组件（三档组件不算）。 */
+function isWidgetNode(node: DilNode): boolean {
+  if (node.type !== 'tag' || !node.rawSource) return false;
+  const root = node.tag ?? '';
+  if (!OFFLINE_DIL_TAGS.has(root) && !WIDGET_ROOT_TAGS.has(root)) return false;
+  return !hasTier3Tag(node);
+}
+
+/** 交互组件判定：① {@body} 里有 useState / DIL.；② 源码里有事件属性；③ 子树里有交互控件。 */
+function widgetKindOf(node: DilNode, tags: string[], bodies: string[]): 'interactive' | 'static' {
+  if (bodies.some((b) => b.includes('useState') || b.includes('DIL.'))) return 'interactive';
+  if (EVENT_ATTR_RE.test(node.rawSource ?? '')) return 'interactive';
+  if (tags.some((t) => INTERACTIVE_DIL_TAGS.has(t))) return 'interactive';
+  return 'static';
+}
+
+/** 去掉文本里的 DIL 模板指令（{@body}/{#each}/{#if}/{:else}/{/each}/{/if}），普通插值 {expr} 留着。 */
+function stripTemplateDirectives(s: string): string {
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === '{') {
+      const end = findMatchingBrace(s, i);
+      const inner = end > i ? s.slice(i + 1, end).trimStart() : '';
+      if (end > i && /^[@#/:]/.test(inner)) {
+        i = end + 1;
+        out += ' ';
+        continue;
+      }
+    }
+    out += s[i++];
+  }
+  return out;
+}
+
+/** 清理空白、模板指令与行内标记，取适合当标题的短语。 */
+function cleanTitle(s: string): string {
+  const t = stripTemplateDirectives(s)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 链接只留文字
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\*\*|==|~~/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t.length > 24 ? t.slice(0, 24).trimEnd() : t;
+}
+
+/** 按钮/选项/标签页一类“分组文本”标签，用来取标题（badge、caption 是行内点缀，不当标题）。 */
+const GROUP_TEXT_TAGS = ['button', 'radio', 'radio-group', 'tab', 'segmented-control-option'];
+
+/** 按文档顺序取第一个指定标签的文本。 */
+function firstTextByTag(node: DilNode, tags: readonly string[]): string {
+  if (node.type === 'text') return '';
+  if (node.tag && tags.includes(node.tag)) {
+    const t = cleanTitle(textContent(node));
+    if (t) return t;
+  }
+  for (const child of node.children ?? []) {
+    const t = firstTextByTag(child, tags);
+    if (t) return t;
+  }
+  return '';
+}
+
+/** 组件标题：优先 <title>/<heading> 文本，其次按钮/分组文本，再次纯文本前 24 字。 */
+function widgetTitle(node: DilNode, kind: 'interactive' | 'static'): string {
+  const heading = firstTextByTag(node, ['title', 'heading']);
+  if (heading) return heading;
+  const group = firstTextByTag(node, GROUP_TEXT_TAGS);
+  if (group) return group;
+  const plain = cleanTitle(textContent(node));
+  return plain || (kind === 'interactive' ? '交互演示' : '结构图示');
+}
+
+/** 把一个块级节点打包成 DilWidgetPayload。 */
+function buildWidgetPayload(node: DilNode, tags: string[], bodies: string[], messageId?: string): DilWidgetPayload {
+  const kind = widgetKindOf(node, tags, bodies);
+  const payload: DilWidgetPayload = {
+    version: 1,
+    kind,
+    title: widgetTitle(node, kind),
+    bodies: kind === 'interactive' ? bodies : [],
+    source: node.rawSource ?? '',
+    tags,
+  };
+  if (messageId) payload.messageId = messageId;
+  return payload;
+}
+
+/** 组件档案哈希：对 JSON 取 sha256 前 16 位十六进制，重复导入自然幂等。 */
+export function widgetHash(payload: DilWidgetPayload): string {
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16);
+}
+
+/** SVG 文本转义，保证生成的封面图永远是合法的 UTF-8 SVG。 */
+function xmlEscape(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * 无网页截图时的占位封面：640×160 圆角卡片 + 标题 + 「可交互组件 / 图示组件」角标。
+ * 只是封面，组件内容靠 .widget.json 实时渲染，所以保持简洁即可。
+ */
+export function buildWidgetCoverSvg(title: string, kind: 'interactive' | 'static'): string {
+  const fallbackTitle = kind === 'interactive' ? '交互演示' : '结构图示';
+  const t = xmlEscape((title.trim() || fallbackTitle).slice(0, 24));
+  const badge = kind === 'interactive' ? '可交互组件' : '图示组件';
+  const badgeBg = kind === 'interactive' ? 'rgba(2,133,255,0.12)' : 'rgba(0,0,0,0.06)';
+  const badgeFg = kind === 'interactive' ? 'rgb(2,133,255)' : '#5d5d5d';
+  const badgeWidth = badge.length * 15 + 20;
+  const badgeX = 640 - badgeWidth - 24;
+  return [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="160" viewBox="0 0 640 160" role="img">',
+    '<rect x="0.5" y="0.5" width="639" height="159" rx="14" fill="#fcfcfc" stroke="rgba(0,0,0,0.12)"/>',
+    '<rect x="24" y="64" width="4" height="40" rx="2" fill="#0d0d0d"/>',
+    `<text x="44" y="92" font-family="-apple-system, system-ui, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="600" fill="#0d0d0d">${t}</text>`,
+    `<rect x="${badgeX}" y="20" width="${badgeWidth}" height="26" rx="13" fill="${badgeBg}"/>`,
+    `<text x="${badgeX + 10}" y="38" font-family="-apple-system, system-ui, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" fill="${badgeFg}">${xmlEscape(badge)}</text>`,
+    '</svg>',
+  ].join('');
+}
+
+/** 图片 alt：去掉会破坏 Markdown 图片语法的字符。 */
+function escapeAlt(s: string): string {
+  const t = s.replace(/[\[\]\n\r]/g, '').trim();
+  return t || '图示';
 }
 
 const DIL_TAG_RE =
@@ -1867,6 +2052,25 @@ export function renderAnswerMarkdownWithImages(
     if (tag === 'title' || tag === 'table') {
       const md = richTextMarkdown(node);
       if (md) blocks.push(md);
+      continue;
+    }
+    // 可离线的交互组件与静态图示组件：整块存成 .widget.json，
+    // 封面优先用网页截图，没有就自动生成简洁的占位 SVG，不再退化成一团乱文字。
+    if (opts.saveWidget && isWidgetNode(node)) {
+      const tagSet = new Set<string>();
+      collectTagNames(node, tagSet);
+      const tags = [...tagSet].sort();
+      const payload = buildWidgetPayload(node, tags, bodies, opts.messageId);
+      const widget = opts.saveWidget(payload);
+      // 先按文档顺序消耗一张截图，保证 visualNodes 与 componentImages 的计数和顺序不错位。
+      let coverPath = takeImage('component');
+      if (!coverPath) {
+        const svg = opts.saveMedia(Buffer.from(buildWidgetCoverSvg(payload.title, payload.kind), 'utf8'), 'image/svg+xml');
+        coverPath = svg.path;
+      }
+      visualNodes++;
+      componentImages++;
+      blocks.push(`![${escapeAlt(payload.title)}](${formatWidgetSrc(coverPath, widget.hash)})`);
       continue;
     }
     // 块级视觉节点不看类型名，按文档顺序取下一张截图：

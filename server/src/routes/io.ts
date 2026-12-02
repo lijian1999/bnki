@@ -10,9 +10,11 @@ import {
   frontHash,
   renderAnswerMarkdownWithImages,
   selectAssistantMessages,
+  widgetHash,
   type CardReport,
   type CapturedImage,
 } from '../import/chatgpt';
+import type { DilWidgetPayload } from '@bnki/shared';
 
 interface ImportRow { section: string | null; front: string; back: string }
 interface MdStep { type: 'section' | 'card'; level?: number; title?: string; front?: string }
@@ -97,12 +99,19 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     let cards = 0;
     let media = 0;
     let fallback = 0;
+    const widgetHashes = new Set<string>();
     const reports: (CardReport & { messageId: string })[] = [];
 
     ctx.db.transaction(() => {
       for (const msg of messages) {
         const rendered = renderAnswerMarkdownWithImages(msg.text, imagesByMessage.get(msg.id) ?? [], {
           saveMedia: (bytes, mime) => saveChatgptMediaBytes(ctx, bytes, mime),
+          saveWidget: (payload) => {
+            const saved = saveChatgptWidget(ctx, payload);
+            widgetHashes.add(saved.hash);
+            return saved;
+          },
+          messageId: msg.id,
         });
         media += rendered.media;
         fallback += rendered.fallback;
@@ -148,7 +157,7 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
         r.missingText.length > 0,
     );
     const mismatch = reports.reduce((n, r) => n + Math.abs(r.visualNodes - r.componentImages), 0);
-    return { cards, media, fallback, mismatch, issues, reports };
+    return { cards, media, fallback, widgets: widgetHashes.size, mismatch, issues, reports };
   });
 
   app.post('/api/import/markdown', async (req) => {
@@ -191,10 +200,30 @@ function assertDeckExists(ctx: Ctx, deckId: string): void {
   if (!deck) throw notFound('卡片集不存在');
 }
 
+/** 保存可离线组件档案：同一个 payload 的哈希固定，已存在就不重复写。 */
+function saveChatgptWidget(ctx: Ctx, payload: DilWidgetPayload): { hash: string; path: string; created: boolean } {
+  const hash = widgetHash(payload);
+  const filename = `${hash}.widget.json`;
+  const relativePath = `media/${filename}`;
+  const bytes = Buffer.from(JSON.stringify(payload), 'utf8');
+  const exists = ctx.db.prepare('SELECT hash FROM media WHERE hash = ?').get(hash);
+  if (exists && fs.existsSync(path.join(ctx.mediaDir, filename))) return { hash, path: relativePath, created: false };
+  fs.writeFileSync(path.join(ctx.mediaDir, filename), bytes);
+  // media 表主键是 hash（内容哈希），组件档案与图片的哈希不会碰撞。
+  ctx.db.prepare('INSERT OR IGNORE INTO media (hash, path, mime, size, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(hash, relativePath, 'application/json', bytes.length, ctx.now());
+  return { hash, path: relativePath, created: !exists };
+}
+
 /** 保存网页采集到的图片字节（PNG/JPEG）：按内容哈希去重。 */
 function saveChatgptMediaBytes(ctx: Ctx, bytes: Buffer, mime: string): { path: string; created: boolean } {
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-  const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : mime === 'image/gif' ? 'gif' : 'png';
+  const ext =
+    mime === 'image/jpeg' ? 'jpg'
+    : mime === 'image/webp' ? 'webp'
+    : mime === 'image/gif' ? 'gif'
+    : mime === 'image/svg+xml' ? 'svg'
+    : 'png';
   const filename = `${hash}.${ext}`;
   const relativePath = `media/${filename}`;
   const exists = ctx.db.prepare('SELECT hash FROM media WHERE hash = ?').get(hash);
