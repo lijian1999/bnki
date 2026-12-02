@@ -974,4 +974,50 @@ const questions = [
     expect(mediaFiles().filter((f) => f.endsWith('.svg')).length).toBe(1);
     expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get() as any).toEqual({ n: 2 });
   });
+
+  it('mapping + current_node：沿主线正序导入，跳过被编辑/重生成的历史分支', async () => {
+    const deckId = insertDeck();
+    const mapping: Record<string, unknown> = {
+      root: { id: 'root', parent: null, message: null },
+      // 故意把后面的节点放在前面，验证不是按 Object.values 顺序
+      a2: {
+        id: 'a2',
+        parent: 'u2',
+        message: { id: 'a2', author: { role: 'assistant' }, content: { content_type: 'text', parts: ['第二条回答'] } },
+      },
+      u1: {
+        id: 'u1',
+        parent: 'root',
+        message: { id: 'u1', author: { role: 'user' }, content: { content_type: 'text', parts: ['问题一'] } },
+      },
+      a1_old: {
+        id: 'a1_old',
+        parent: 'u1',
+        message: { id: 'a1_old', author: { role: 'assistant' }, content: { content_type: 'text', parts: ['被弃用的旧分支'] } },
+      },
+      a1: {
+        id: 'a1',
+        parent: 'u1',
+        message: { id: 'a1', author: { role: 'assistant' }, content: { content_type: 'text', parts: ['第一条回答'] } },
+      },
+      u2: {
+        id: 'u2',
+        parent: 'a1',
+        message: { id: 'u2', author: { role: 'user' }, content: { content_type: 'text', parts: ['问题二'] } },
+      },
+    };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: {
+        deckId,
+        source: 'json',
+        conversation: { conversation_id: 'branch-conv', current_node: 'a2', mapping },
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().cards).toBe(2);
+    const items = ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card' ORDER BY position`).all(deckId) as { front: string }[];
+    expect(items.map((x) => x.front)).toEqual(['第一条回答', '第二条回答']);
+  });
 });

@@ -1634,9 +1634,26 @@ export function selectAssistantMessages(conversation: unknown): ChatgptMessage[]
       }))
       .filter((m) => m.text.trim());
   } else if (conv.mapping && typeof conv.mapping === 'object') {
-    raw = Object.values(conv.mapping as Record<string, unknown>)
-      .map((v) => (v as Record<string, unknown>)?.message)
-      .filter(Boolean);
+    const mapping = conv.mapping as Record<string, { parent?: string | null; message?: unknown } | undefined>;
+    const currentNode = typeof conv.current_node === 'string' ? conv.current_node : '';
+    if (currentNode && mapping[currentNode]) {
+      // 从 current_node 沿 parent 回溯主线，再反转为时间正序，避免混入重生成/编辑的历史分支。
+      const chain: unknown[] = [];
+      const seen = new Set<string>();
+      let cur: string | null | undefined = currentNode;
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const node: { parent?: string | null; message?: unknown } | undefined = mapping[cur];
+        if (!node) break;
+        if (node.message) chain.push(node.message);
+        cur = node.parent;
+      }
+      raw = chain.reverse();
+    } else {
+      raw = Object.values(mapping)
+        .map((v) => v?.message)
+        .filter(Boolean);
+    }
   }
   const out: ChatgptMessage[] = [];
   for (const item of raw) {

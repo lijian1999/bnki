@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT → bnki
 // @namespace    bnki
-// @version      4.0
+// @version      4.1
 // @description  在 ChatGPT 会话页点一下，把整段学习模式会话导入 bnki（每个 AI 回答一张笔记卡；图示按网页真实渲染截图保存，不再重画）。
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -67,7 +67,7 @@ return undefined;
   }
 
   setDiag({
-    version: '4.0',
+    version: '4.1',
     msInitError: MS_INIT_ERROR,
     msType: typeof MS,
     msKeys: MS ? Object.keys(MS).slice(0, 20) : null,
@@ -334,13 +334,21 @@ return undefined;
     const originalMaxHeight = sc.style.maxHeight;
     try {
       sc.style.maxHeight = 'none';
-      // 撑高会触发加载更早的消息，反复撑直到高度稳定。
-      let prev = -1;
-      for (let i = 0; i < 12; i++) {
+      // 撑高会触发加载更早的消息；每次撑高都会把 scrollHeight 再顶大 2000px，
+      // 所以以已挂载回答数连续两次不再增加作为加载完成的判据。
+      let prevMounted = -1;
+      let stable = 0;
+      for (let i = 0; i < 100; i++) {
         sc.style.height = sc.scrollHeight + 2000 + 'px';
         await sleep(1500);
-        if (sc.scrollHeight === prev) break;
-        prev = sc.scrollHeight;
+        const mounted = document.querySelectorAll('[data-response-body]').length;
+        if (mounted === prevMounted) {
+          stable++;
+          if (stable >= 2) break;
+        } else {
+          stable = 0;
+          prevMounted = mounted;
+        }
       }
       await sleep(800);
       await captureMounted(captured);
@@ -381,7 +389,7 @@ return undefined;
       }
     }
     setDiag({
-      version: '4.0',
+      version: '4.1',
       msInitError: MS_INIT_ERROR,
       msType: typeof MS,
       msKeys: MS ? Object.keys(MS).slice(0, 20) : null,
@@ -396,9 +404,12 @@ return undefined;
       const session = await fetch('/api/auth/session').then((r) => r.json());
       const token = session && session.accessToken;
       if (!token) throw new Error('没有登录态');
-      const conv = await fetch(`/backend-api/conversations/${id}?num_turns=100&include_has_versions=true`, {
+      // 单数接口返回完整 mapping 树（不受复数接口 num_turns=100 最多 50 轮的限制）。
+      const res = await fetch(`/backend-api/conversation/${id}`, {
         headers: { Authorization: `Bearer ${token}` },
-      }).then((r) => r.json());
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const conv = await res.json();
 
       GM_xmlhttpRequest({
         method: 'POST',
@@ -415,7 +426,7 @@ return undefined;
               toast(`已导入 ${body.cards} 张卡片、${body.media} 张图片${fb}${warn}`);
               // 体检结果留在页面里，方便事后核对，不用逐张打开卡片。
               setDiag({
-                version: '4.0',
+                version: '4.1',
                 postStatus: res.status,
                 mismatch: body.mismatch,
                 issues: body.issues,
@@ -427,7 +438,7 @@ return undefined;
           }
         },
         onerror: (e) => {
-          setDiag({ version: '4.0', postError: String(e && (e.error || e.message || e)) });
+          setDiag({ version: '4.1', postError: String(e && (e.error || e.message || e)) });
           toast('连不上 bnki（localhost:18420）');
         },
       });
