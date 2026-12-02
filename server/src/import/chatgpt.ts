@@ -440,6 +440,106 @@ function textContent(node: DilNode): string {
   return (node.children ?? []).map((c) => (c.type === 'text' ? c.text ?? '' : textContent(c))).join('');
 }
 
+/** 去掉 DIL 源码缩进（避免 `<list-item>` 里的 4 空格缩进在 Markdown 中变成代码块），保留围栏代码块内部缩进。 */
+function dedentMarkdown(s: string): string {
+  const lines = s.split('\n');
+  const out: string[] = [];
+  let inFence = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^(?:`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      out.push(trimmed);
+      continue;
+    }
+    out.push(inFence ? line : trimmed);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function convertLatex(s: string): string {
+  return s
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_w, body: string) => `$$\n${body.trim()}\n$$`)
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_w, body: string) => `$${body.trim()}$`);
+}
+
+/** 把文字类 DIL 容器（list-item / title / blockquote / table）转成干净的 Markdown，保留行内链接与公式。 */
+function richTextMarkdown(node: DilNode): string {
+  const blocks: string[] = [];
+  let buf = '';
+  const flush = () => {
+    const t = dedentMarkdown(convertLatex(buf));
+    if (t) blocks.push(t);
+    buf = '';
+  };
+  const walk = (n: DilNode) => {
+    if (n.type === 'text') {
+      buf += n.text ?? '';
+      return;
+    }
+    const tag = n.tag ?? '';
+    if (tag === 'Cite' || tag === 'FileCite') {
+      buf += '〔引用〕';
+      return;
+    }
+    if (tag === 'Link') {
+      const url = strAttr(n, 'url');
+      const title = strAttr(n, 'title') || url;
+      buf += url ? `[${title}](${url})` : title;
+      return;
+    }
+    if (tag === 'badge') {
+      buf += textContent(n).trim();
+      return;
+    }
+    flush();
+    if (tag === 'divider') {
+      blocks.push('---');
+      return;
+    }
+    if (tag === 'list') {
+      const md = listMarkdown(n);
+      if (md) blocks.push(md);
+      return;
+    }
+    if (tag === 'blockquote') {
+      const md = blockquoteMarkdown(n);
+      if (md) blocks.push(md);
+      return;
+    }
+    for (const c of n.children ?? []) walk(c);
+    flush();
+  };
+  for (const c of node.children ?? []) walk(c);
+  flush();
+  return blocks.join('\n\n');
+}
+
+function listMarkdown(node: DilNode): string {
+  const ordered = strAttr(node, 'marker', 'bullet') === 'number';
+  const items = (node.children ?? []).filter((c) => c.type === 'tag' && c.tag === 'list-item');
+  if (items.length === 0) return richTextMarkdown(node);
+  const out: string[] = [];
+  items.forEach((item, idx) => {
+    const body = richTextMarkdown(item);
+    if (!body) return;
+    const prefix = ordered ? `${idx + 1}. ` : '- ';
+    const indent = ' '.repeat(prefix.length);
+    const lines = body.split('\n');
+    out.push(lines.map((line, li) => (li === 0 ? prefix + line : line ? indent + line : '')).join('\n'));
+  });
+  return out.join('\n\n');
+}
+
+function blockquoteMarkdown(node: DilNode): string {
+  const body = richTextMarkdown(node);
+  if (!body) return '';
+  return body
+    .split('\n')
+    .map((line) => (line ? `> ${line}` : '>'))
+    .join('\n');
+}
+
 /**
  * 组件采集不到时的退化文字：按子节点逐段收集，保留段落分隔，
  * 而不是把所有文字粘成一坨。
@@ -1578,20 +1678,55 @@ function collapse(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+/** 按未转义的 `|` 切分表格行单元格（`\|` 是内容字符，不是列分隔符）。 */
+function splitTableCells(line: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '\\' && i + 1 < line.length) {
+      cur += ch + line[i + 1];
+      i++;
+      continue;
+    }
+    if (ch === '|') {
+      parts.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  parts.push(cur);
+  return parts.slice(1, -1);
+}
+
 /** 表格完整性：每个表格块里，每一行的单元格数必须等于表头列数。 */
 function brokenTableCount(md: string): number {
   const lines = md.split('\n');
   let broken = 0;
   let headerCells = 0;
   let inTable = false;
+  let fence: string | null = null;
   for (const raw of lines) {
     const line = raw.trim();
+    const fm = /^(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      if (!fence) {
+        fence = fm[1][0];
+      } else if (fm[1][0] === fence && line === fm[1]) {
+        fence = null;
+      }
+      inTable = false;
+      headerCells = 0;
+      continue;
+    }
+    if (fence) continue;
     if (!line.startsWith('|')) {
       inTable = false;
       headerCells = 0;
       continue;
     }
-    const cells = line.split('|').slice(1, -1).length;
+    const cells = splitTableCells(line).length;
     if (!inTable) {
       inTable = true;
       headerCells = cells;
@@ -1713,6 +1848,27 @@ export function renderAnswerMarkdownWithImages(
       if (t) blocks.push(t);
       continue;
     }
+    // 以下文字类组件与用户脚本里的 TEXTISH 保持一致（网页端不截图，服务端直接转成 Markdown）。
+    if (tag === 'list') {
+      const md = listMarkdown(node);
+      if (md) blocks.push(md);
+      continue;
+    }
+    if (tag === 'list-item') {
+      const md = listMarkdown({ type: 'tag', tag: 'list', children: [node] });
+      if (md) blocks.push(md);
+      continue;
+    }
+    if (tag === 'blockquote') {
+      const md = blockquoteMarkdown(node);
+      if (md) blocks.push(md);
+      continue;
+    }
+    if (tag === 'title' || tag === 'table') {
+      const md = richTextMarkdown(node);
+      if (md) blocks.push(md);
+      continue;
+    }
     // 块级视觉节点不看类型名，按文档顺序取下一张截图：
     // AsyncImage 在网页里渲染成 box、WritingBlock 渲染成编辑器 widget，
     // 名字对不上也不会错位。
@@ -1777,6 +1933,26 @@ export function renderAnswerMarkdown(text: string, opts: RenderOptions): { markd
     if (node.tag === 'text') {
       const t = textContent(node).trim();
       if (t) blocks.push(t);
+      continue;
+    }
+    if (node.tag === 'list') {
+      const md = listMarkdown(node);
+      if (md) blocks.push(md);
+      continue;
+    }
+    if (node.tag === 'list-item') {
+      const md = listMarkdown({ type: 'tag', tag: 'list', children: [node] });
+      if (md) blocks.push(md);
+      continue;
+    }
+    if (node.tag === 'blockquote') {
+      const md = blockquoteMarkdown(node);
+      if (md) blocks.push(md);
+      continue;
+    }
+    if (node.tag === 'title' || node.tag === 'table') {
+      const md = richTextMarkdown(node);
+      if (md) blocks.push(md);
       continue;
     }
     const svg = componentSvg(node);

@@ -655,6 +655,84 @@ const questions = [
     expect(body.issues[0].leftoverTags).toContain('{#each');
   });
 
+  it('顶层 list / title / blockquote 等文字类组件直接转 Markdown，不当成未采集图示', async () => {
+    const deckId = insertDeck();
+    const text = `## 3. 实际操作流程
+
+<list marker="number" connector="solid" gap={2}>
+  <list-item>
+    **进入 ROS 环境**
+
+    确认驱动节点已经启动，并参考 <Link url="https://wiki.ros.org" title="官方文档"/>。
+  </list-item>
+  <list-item>
+    **发现话题**
+
+    执行 \`rostopic list\`，频率公式 \\(f = 1/T\\)。
+  </list-item>
+</list>
+
+<title size="lg">补充提示</title>
+
+<blockquote>
+  硬件存在不代表话题已经注册。
+</blockquote>`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ cards: 1, media: 0, fallback: 0, mismatch: 0 });
+    expect(body.issues).toEqual([]);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).toContain('1. **进入 ROS 环境**\n\n   确认驱动节点已经启动，并参考 [官方文档](https://wiki.ros.org)。');
+    expect(front).toContain('2. **发现话题**\n\n   执行 `rostopic list`，频率公式 $f = 1/T$。');
+    expect(front).not.toContain('\n    确认驱动节点'); // 不能残留 4 空格缩进变成代码块
+    expect(front).toContain('补充提示');
+    expect(front).toContain('> 硬件存在不代表话题已经注册。');
+  });
+
+  it('表格单元格里的转义竖线 \\| 与代码块里的竖线不误报 brokenTables', async () => {
+    const deckId = insertDeck();
+    const text = `| 符号 | 后一条命令的执行条件 |
+|---|---|
+| \`&&\` | 前一条命令成功（退出码为 0） |
+| \`\\|\\|\` | 前一条命令失败（退出码非 0） |
+| \`ps aux \\| grep lidar\` | 管道过滤 |
+
+\`\`\`text
+| a | b |
+| c |
+\`\`\``;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.issues).toEqual([]);
+    expect(body.reports[0].brokenTables).toBe(0);
+  });
+
+  it('真正列数不一致的表格（含 \\\\| 后多出一列）仍会报 brokenTables', async () => {
+    const deckId = insertDeck();
+    const text = `| A | B |
+|---|---|
+| 1 \\\\| 2 | 3 |`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.issues.length).toBe(1);
+    expect(body.issues[0].brokenTables).toBe(1);
+  });
+
   it('卡片集不存在 → 404', async () => {
     const res = await app.inject({
       method: 'POST',
