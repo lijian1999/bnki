@@ -28,7 +28,7 @@ import { confirmDialog } from '../ui/dialogs';
 import { useUI } from '../store';
 import { fmtDate } from '../format';
 import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionPaths, visibleIds, type Anchor } from '../deck/model';
-import { hitIds, rectFrom, type Rect } from '../deck/marquee';
+import { clipRect, edgeScrollSpeed, hitIds, rectFrom, type Rect } from '../deck/marquee';
 import { deckMenu, type DeckActions } from '../deck/menus';
 import FloatToolbar from '../deck/FloatToolbar';
 import '../styles/deck.css';
@@ -768,32 +768,79 @@ export default function DeckPage() {
     return out;
   };
 
-  // 框选：主区空白处按下左键拖动，选中的是与框相交的卡片
+  // 框选：主区空白处按下左键拖动，选中的是与框相交的卡片；
+  // 起点锚定在滚动内容坐标系内，支持边拖边手动滚轮/触控板滑动，以及靠近上下边缘时自动滚屏跨屏选择。
   handlersRef.current.onMouseDown = (e: MouseEvent): void => {
     if (e.button !== 0) return;
     const t = e.target as Element | null;
     if (!t || typeof t.closest !== 'function') return;
-    if (!t.closest('#main') || t.closest('[data-item], button, input, textarea, select, a, [contenteditable], .toc, .float-toolbar, .fab-group')) return;
+    const main = t.closest('#main') as HTMLElement | null;
+    if (!main || t.closest('[data-item], button, input, textarea, select, a, [contenteditable], .toc, .float-toolbar, .fab-group')) return;
     const x0 = e.clientX;
     const y0 = e.clientY;
+    const scrollX0 = main.scrollLeft;
+    const scrollY0 = main.scrollTop;
+    let lastX = x0;
+    let lastY = y0;
     const mod = e.metaKey || e.ctrlKey || e.shiftKey;
     const base = [...selRef.current];
     let live = false;
+    let rafId = 0;
     justMarqueeRef.current = false;
-    const onMove = (ev: MouseEvent): void => {
+
+    const update = (): void => {
+      const dx = main.scrollLeft - scrollX0;
+      const dy = main.scrollTop - scrollY0;
       if (!live) {
-        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) <= 4) return;
+        if (Math.hypot(lastX - x0, lastY - y0) <= 4 && Math.abs(dx) <= 4 && Math.abs(dy) <= 4) return;
         live = true;
         document.body.classList.add('marqueeing');
       }
-      const box = rectFrom(x0, y0, ev.clientX, ev.clientY);
+      // 起点随滚动容器位移反向平移到当前视口坐标，从而覆盖已滚出视口的卡片
+      const box = rectFrom(x0 - dx, y0 - dy, lastX, lastY);
       const hits = hitIds(box, cardRects());
-      setMarquee(box);
+      const mr = main.getBoundingClientRect();
+      const visibleBox = mr.width > 0 && mr.height > 0 ? clipRect(box, mr) : box;
+      setMarquee(visibleBox);
       setSel(new Set(mod ? [...base, ...hits] : hits));
     };
+
+    const tick = (): void => {
+      rafId = 0;
+      if (!live) return;
+      const mr = main.getBoundingClientRect();
+      const dy = edgeScrollSpeed(lastY, mr.top, mr.bottom);
+      if (dy === 0) return;
+      const before = main.scrollTop;
+      main.scrollTop += dy;
+      if (main.scrollTop !== before) update();
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const ensureAutoScroll = (): void => {
+      if (!live || rafId) return;
+      const mr = main.getBoundingClientRect();
+      if (edgeScrollSpeed(lastY, mr.top, mr.bottom) !== 0) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const onMove = (ev: MouseEvent): void => {
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      update();
+      ensureAutoScroll();
+    };
+    const onScroll = (): void => {
+      update();
+    };
     const onUp = (): void => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = 0;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      main.removeEventListener('scroll', onScroll);
       document.body.classList.remove('marqueeing');
       if (!live) return;
       setMarquee(null);
@@ -805,6 +852,8 @@ export default function DeckPage() {
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
+    main.addEventListener('scroll', onScroll, { passive: true });
   };
 
   // 朗读：整集或选中的卡片，一张一条语音；空文本的卡跳过。

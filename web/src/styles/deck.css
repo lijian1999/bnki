@@ -18,12 +18,13 @@
   }
 }
 
-/* 框选：跟随鼠标的选框，拖动时正文不能被选中 */
+/* 框选：跟随鼠标的半透明选框（类似访达），不遮挡底下卡片，拖动时正文不能被选中 */
 .marquee {
   position: fixed;
   z-index: 30;
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 80%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-radius: 3px;
   pointer-events: none;
 }
 body.marqueeing {
