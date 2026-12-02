@@ -2030,6 +2030,12 @@ export function renderAnswerMarkdownWithImages(
       continue;
     }
 
+    // 表格单元格里的 <text color="...">...</text> 必须留在当前行，不能 flush 断行把表格拆烂。
+    if (tag === 'text' && /(?:^|\n)[ \t]*\|[^\r\n]*$/.test(buf)) {
+      buf += fallbackText(node).replace(/\s*\r?\n\s*/g, ' ').trim();
+      continue;
+    }
+
     flush();
     if (tag === 'divider') {
       blocks.push('---');

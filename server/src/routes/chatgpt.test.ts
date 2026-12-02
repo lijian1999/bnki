@@ -1020,4 +1020,25 @@ const questions = [
     const items = ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card' ORDER BY position`).all(deckId) as { front: string }[];
     expect(items.map((x) => x.front)).toEqual(['第一条回答', '第二条回答']);
   });
+
+  it('表格单元格里的行内 <text> 标签保留在同行，不破坏表格结构', async () => {
+    const deckId = insertDeck();
+    const md = [
+      '| 文件 | 工作区 | 暂存区 |',
+      '|---|---|---|',
+      '| Login.java | <text color="warning">新</text> | 旧 |',
+      '| Order.java | <text color="success">新</text> | <text color="success">新</text> |',
+    ].join('\n');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([md]) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.issues).toEqual([]);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).toContain('| Login.java | 新 | 旧 |');
+    expect(front).toContain('| Order.java | 新 | 新 |');
+  });
 });
