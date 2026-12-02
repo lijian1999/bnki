@@ -1,0 +1,2165 @@
+{
+  "meta": {
+    "capturedAt": "2026-12-02T10:20:33.459Z",
+    "protocolVersion": 15,
+    "reaVersion": "7.0.0",
+    "runnerUrl": "https://cdn.platform.openai.com/deployments/dil/v15/runner.html",
+    "runnerFile": "runner-BUf9ndLj.js",
+    "runnerSha256": "42f5a5dc102998ca5b63424fb13bec3dfd02496c1e0fe787398e1df6c0f756f4",
+    "hostChunks": [
+      {
+        "file": "168251.01f2142fc6.js",
+        "sha256": "90e57400386afee9381522bf80381cbd00123458017b791c81dadfd2b3f3e0fa",
+        "bytes": 61791
+      },
+      {
+        "file": "259288.b8f374b4a7.js",
+        "sha256": "c31f19a06ae054e64ea088304affc4f3b024e2e7a6e86574dbcae85e02d214f1",
+        "bytes": 124413
+      },
+      {
+        "file": "320514.a965f08438.js",
+        "sha256": "5a9aa01bb8819d05568910bf4c5b6fe63e5d4b819f785dbba161ab10b701c154",
+        "bytes": 44978
+      },
+      {
+        "file": "466040.9a4ca2ecf3.js",
+        "sha256": "d33f44799e0c2f22e2fcbe86eb0eec2998cfca44767a9f0670725827e2bcdf39",
+        "bytes": 7264
+      },
+      {
+        "file": "532088.ff551a1265.js",
+        "sha256": "e481186721652191ce521affa88d9dca2d5f973be10b5167d9b431cf1805ce61",
+        "bytes": 148293
+      },
+      {
+        "file": "557325.ea1b5f3241.js",
+        "sha256": "8dbfd8db451a828b845141e95f7b875012b23f53e3ee551fca75df61018b58f4",
+        "bytes": 208375
+      },
+      {
+        "file": "584602.dd319ec496.js",
+        "sha256": "d4bdc9204b7b0851af32714826dc0826bbbfefa391cee74cb55dce36e5f31987",
+        "bytes": 427
+      },
+      {
+        "file": "586064.c3eb8f5bc4.js",
+        "sha256": "e510b5e2cc3a4994c6a3af127fbcdcf3e987f3e18a1e74a572c3de6c282f6988",
+        "bytes": 237410
+      },
+      {
+        "file": "631989.40674ad7f5.js",
+        "sha256": "7b558fabbf5b73a5dc7cf3126cbe7473063537d3f7fa96c384126779a7ae86c4",
+        "bytes": 50411
+      },
+      {
+        "file": "656837.00e89987ad.js",
+        "sha256": "fdfb98584bb39e886b82970ce12c341d67dc238126144bfa8307335664263d42",
+        "bytes": 56604
+      },
+      {
+        "file": "681678.ca4a738a4f.js",
+        "sha256": "b1eaf5625c62b9d2186e34d9c293378e1905b8b9bf049d84c45def40ef4afebe",
+        "bytes": 76318
+      },
+      {
+        "file": "87162.e2ee4f59a7.js",
+        "sha256": "1ec5abbd71e93860b7ac68b6d64c7548d67d241b70a2034205998d0fd21775a3",
+        "bytes": 878533
+      },
+      {
+        "file": "905469.e8f942ac9f.js",
+        "sha256": "640e171c6013d78e3e28eddcc17d93a8aa2f6fa808295f88ec99cf55516cfb3a",
+        "bytes": 122029
+      },
+      {
+        "file": "979420.2fb83c7edc.js",
+        "sha256": "465ce63c813c6576bd111f11d748caabfae5a6e19ed96ac259d7683074748478",
+        "bytes": 40441
+      }
+    ],
+    "reaEvidencePath": "docs/dil-archive/v15/rea-evidence.json"
+  },
+  "runtime": {
+    "dilApis": [
+      {
+        "name": "render",
+        "kind": "method",
+        "offlineCapable": true,
+        "summaryZh": "入口渲染函数，声明组件 UI 树"
+      },
+      {
+        "name": "useState",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "响应式状态管理"
+      },
+      {
+        "name": "useEffect",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "副作用（生命周期钩子）"
+      },
+      {
+        "name": "useMemo",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "计算缓存"
+      },
+      {
+        "name": "useRef",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "可变引用容器"
+      },
+      {
+        "name": "useCallback",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "回调函数记忆化"
+      },
+      {
+        "name": "useConstants",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "读取宿主传入的常量数据"
+      },
+      {
+        "name": "useAppData",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "读取宿主传入的应用数据（用户/对话上下文）"
+      },
+      {
+        "name": "useNow",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "获取当前时间戳（定时器/倒计时）"
+      },
+      {
+        "name": "useId",
+        "kind": "hook",
+        "offlineCapable": true,
+        "summaryZh": "生成唯一 ID（用于 aria 属性等）"
+      }
+    ],
+    "dilHelpers": [
+      {
+        "name": "jsx",
+        "kind": "helper",
+        "offlineCapable": true,
+        "summaryZh": "JSX 元素创建函数"
+      },
+      {
+        "name": "jsxs",
+        "kind": "helper",
+        "offlineCapable": true,
+        "summaryZh": "JSX 多子元素创建函数"
+      },
+      {
+        "name": "Fragment",
+        "kind": "component",
+        "offlineCapable": true,
+        "summaryZh": "无 DOM 包裹的 Fragment"
+      },
+      {
+        "name": "__oaiDilFrame",
+        "kind": "protocol",
+        "offlineCapable": false,
+        "summaryZh": "沙箱与宿主之间的 postMessage 通信协议对象"
+      }
+    ],
+    "frameMessageKinds": [
+      "createRunner",
+      "disposeRunner",
+      "initializeControl",
+      "ready",
+      "ack",
+      "command",
+      "diagnostic",
+      "diagnosticSnapshot",
+      "executionFinished",
+      "executionStarted",
+      "failure",
+      "healthCheck",
+      "healthy",
+      "response"
+    ],
+    "offlineRunnable": true,
+    "notes": "DIL v15 沙箱采用 React-like 渲染引擎，核心逻辑完全离线可运行。沙箱通过 postMessage (kind: createRunner/disposeRunner/trigger/response/ack) 与宿主通信，但所有 useState/useEffect/render 均无网络依赖。部分组件（chart, lottie, youtube, html-view, date-picker 弹窗, swipe-stack, carousel 手势）需宿主提供特殊渲染引擎或联网资源。"
+  },
+  "components": [
+    {
+      "tag": "box",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-align",
+        "data-d-direction",
+        "data-d-inline",
+        "data-d-block",
+        "data-d-gap",
+        "data-d-padding",
+        "data-d-overflow",
+        "data-d-scrollable",
+        "data-d-shadow",
+        "data-d-variant",
+        "data-d-size",
+        "style",
+        "className",
+        "children",
+        "data-d-flush"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "通用容器/盒子，承载子元素"
+    },
+    {
+      "tag": "card",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-variant",
+        "data-d-flush",
+        "style",
+        "className",
+        "children",
+        "onClick"
+      ],
+      "events": [
+        "onClick"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "532088.ff551a1265.js",
+      "summaryZh": "卡片容器，带圆角边框和阴影"
+    },
+    {
+      "tag": "column",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-align",
+        "data-d-justify",
+        "data-d-direction",
+        "style",
+        "className",
+        "children",
+        "data-d-gap"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "656837.00e89987ad.js",
+      "summaryZh": "垂直弹性列布局"
+    },
+    {
+      "tag": "divider",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-variant",
+        "data-d-size",
+        "style"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "水平分隔线"
+    },
+    {
+      "tag": "grid",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-direction",
+        "data-d-layout",
+        "data-d-auto-spacing",
+        "data-d-custom-spacing",
+        "style",
+        "className",
+        "children",
+        "columns",
+        "gap",
+        "rows"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "网格布局容器"
+    },
+    {
+      "tag": "grid-item",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "style",
+        "className",
+        "children",
+        "span"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "网格布局的子项"
+    },
+    {
+      "tag": "row",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-align",
+        "data-d-justify",
+        "data-d-direction",
+        "style",
+        "className",
+        "children",
+        "data-d-gap"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "586064.c3eb8f5bc4.js",
+      "summaryZh": "水平弹性行布局"
+    },
+    {
+      "tag": "spacer",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-min-size",
+        "style",
+        "size"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "空白间隔元素"
+    },
+    {
+      "tag": "bold",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "children"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "model_dil_v2 (compiled inline)",
+      "summaryZh": "行内加粗文字（由 Markdown **加粗** 编译而来）"
+    },
+    {
+      "tag": "caption",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-size",
+        "style",
+        "className",
+        "children",
+        "tone"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "辅助说明文字，较小字号"
+    },
+    {
+      "tag": "code",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "language",
+        "data-d-block",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "代码块/行内代码"
+    },
+    {
+      "tag": "label",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "children",
+        "htmlFor",
+        "size",
+        "color"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "表单控件或区域的文字标签"
+    },
+    {
+      "tag": "list",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-variant",
+        "style",
+        "className",
+        "children",
+        "variant"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "列表容器"
+    },
+    {
+      "tag": "list-item",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-marker",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "列表项"
+    },
+    {
+      "tag": "math",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "content",
+        "display"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "数学公式（KaTeX）"
+    },
+    {
+      "tag": "table",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-variant",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "数据表格"
+    },
+    {
+      "tag": "table-cell",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-align",
+        "colspan",
+        "style",
+        "className",
+        "children",
+        "align"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "表格单元格"
+    },
+    {
+      "tag": "table-row",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-variant",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "表格行"
+    },
+    {
+      "tag": "text",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-font-style",
+        "data-d-weight",
+        "data-d-text-align",
+        "data-d-text-decoration",
+        "data-d-truncate",
+        "data-d-clamp-lines",
+        "data-d-inline",
+        "style",
+        "className",
+        "children",
+        "color",
+        "size",
+        "variant",
+        "tone"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "通用文本容器"
+    },
+    {
+      "tag": "title",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-size",
+        "style",
+        "className",
+        "children",
+        "level"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "标题文字"
+    },
+    {
+      "tag": "badge",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "variant",
+        "tone",
+        "size",
+        "style",
+        "className",
+        "children",
+        "label"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "标签/徽章"
+    },
+    {
+      "tag": "icon",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "name",
+        "size",
+        "tone",
+        "style",
+        "className"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "532088.ff551a1265.js",
+      "summaryZh": "图标展示"
+    },
+    {
+      "tag": "image",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "src",
+        "alt",
+        "width",
+        "height",
+        "data-d-variant",
+        "style",
+        "className",
+        "objectFit",
+        "loading"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "图片展示"
+    },
+    {
+      "tag": "svg",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "viewBox",
+        "width",
+        "height",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "SVG 矢量图形容器"
+    },
+    {
+      "tag": "accordion",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "items",
+        "defaultOpen",
+        "variant",
+        "style"
+      ],
+      "events": [
+        "onChange",
+        "onToggle"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "unknown",
+      "summaryZh": "折叠面板/手风琴"
+    },
+    {
+      "tag": "button",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "variant",
+        "tone",
+        "size",
+        "disabled",
+        "data-d-full-width",
+        "style",
+        "className",
+        "children",
+        "onClick",
+        "type",
+        "href",
+        "iconStart",
+        "iconEnd"
+      ],
+      "events": [
+        "onClick"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "按钮，触发操作"
+    },
+    {
+      "tag": "checkbox",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "checked",
+        "onChange",
+        "disabled",
+        "label",
+        "style",
+        "className"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "复选框"
+    },
+    {
+      "tag": "input",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "type",
+        "placeholder",
+        "disabled",
+        "data-d-has-width",
+        "style",
+        "className"
+      ],
+      "events": [
+        "onChange",
+        "onInput"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "文本输入框"
+    },
+    {
+      "tag": "radio",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "checked",
+        "disabled",
+        "label"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "单选按钮"
+    },
+    {
+      "tag": "radio-group",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "name",
+        "options",
+        "style",
+        "className",
+        "disabled"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "单选组"
+    },
+    {
+      "tag": "segmented-control",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "variant",
+        "size",
+        "data-d-full-width",
+        "style",
+        "children",
+        "options"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "分段切换器/标签切换"
+    },
+    {
+      "tag": "segmented-control-option",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "label",
+        "children",
+        "icon",
+        "disabled"
+      ],
+      "events": [],
+      "tier": "tier1_must",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "分段控件的选项"
+    },
+    {
+      "tag": "select",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "options",
+        "placeholder",
+        "disabled",
+        "style",
+        "className"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "下拉选择框"
+    },
+    {
+      "tag": "slider",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "min",
+        "max",
+        "step",
+        "disabled",
+        "data-d-marker",
+        "style"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "数值滑块"
+    },
+    {
+      "tag": "switch",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "checked",
+        "onChange",
+        "disabled",
+        "label",
+        "style"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "557325.ea1b5f3241.js",
+      "summaryZh": "开关切换"
+    },
+    {
+      "tag": "tab",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "selected",
+        "onSelect",
+        "label",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [
+        "onSelect",
+        "onClick"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "标签页切换"
+    },
+    {
+      "tag": "tabs",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "variant",
+        "style",
+        "children"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier1_must",
+      "sourceChunk": "unknown",
+      "summaryZh": "标签页容器"
+    },
+    {
+      "tag": "bento",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "style",
+        "className",
+        "children",
+        "columns",
+        "rows",
+        "gap"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "Bento 风格网格布局"
+    },
+    {
+      "tag": "flow",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-direction",
+        "style",
+        "className",
+        "children",
+        "gap"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "流式布局容器"
+    },
+    {
+      "tag": "flow-item",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "流式布局的子项"
+    },
+    {
+      "tag": "stack",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-direction",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "堆叠布局，子元素重叠排列"
+    },
+    {
+      "tag": "stack-item",
+      "category": "layout",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "堆叠布局的子项"
+    },
+    {
+      "tag": "blockquote",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-block",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "引用块"
+    },
+    {
+      "tag": "heading",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "level",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "带层级的标题元素"
+    },
+    {
+      "tag": "list-item-description",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "列表项辅助描述"
+    },
+    {
+      "tag": "markdown",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "content",
+        "className"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "681678.ca4a738a4f.js",
+      "summaryZh": "Markdown 渲染"
+    },
+    {
+      "tag": "table-row-label",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "表格行标签"
+    },
+    {
+      "tag": "table-section",
+      "category": "text",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "表格分区"
+    },
+    {
+      "tag": "citation-pill",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "url",
+        "label"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "引用来源标签"
+    },
+    {
+      "tag": "loading",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "variant",
+        "size"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "加载状态占位符"
+    },
+    {
+      "tag": "loading-block",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "variant",
+        "width",
+        "height"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "内容加载骨架块"
+    },
+    {
+      "tag": "loading-indicator",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "size",
+        "variant"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "加载指示器"
+    },
+    {
+      "tag": "pulse-indicator",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "color",
+        "size",
+        "variant"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "脉冲状态指示点"
+    },
+    {
+      "tag": "shimmer-text",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "children",
+        "variant"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "闪烁文字动画"
+    },
+    {
+      "tag": "alert",
+      "category": "interactive",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "variant",
+        "tone",
+        "title",
+        "children",
+        "closable"
+      ],
+      "events": [
+        "onClose"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "681678.ca4a738a4f.js",
+      "summaryZh": "提示/通知条"
+    },
+    {
+      "tag": "menu",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "items",
+        "value",
+        "onChange",
+        "variant",
+        "disabled"
+      ],
+      "events": [
+        "onChange",
+        "onSelect"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "532088.ff551a1265.js",
+      "summaryZh": "下拉菜单"
+    },
+    {
+      "tag": "popover-content",
+      "category": "interactive",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "variant",
+        "align",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "弹出层内容"
+    },
+    {
+      "tag": "popover-trigger",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "variant",
+        "children",
+        "trigger",
+        "placement"
+      ],
+      "events": [
+        "onClick"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "586064.c3eb8f5bc4.js",
+      "summaryZh": "弹出层触发器"
+    },
+    {
+      "tag": "pressable",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "onClick",
+        "variant",
+        "disabled",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [
+        "onClick"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "586064.c3eb8f5bc4.js",
+      "summaryZh": "可按压区域（带触感反馈）"
+    },
+    {
+      "tag": "textarea",
+      "category": "interactive",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "placeholder",
+        "disabled",
+        "rows",
+        "style"
+      ],
+      "events": [
+        "onChange",
+        "onInput"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "多行文本输入框"
+    },
+    {
+      "tag": "toolbar",
+      "category": "interactive",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "data-d-variant",
+        "style",
+        "className",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "unknown",
+      "summaryZh": "工具栏布局"
+    },
+    {
+      "tag": "tooltip",
+      "category": "interactive",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "content",
+        "placement",
+        "variant",
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "168251.01f2142fc6.js",
+      "summaryZh": "文字提示气泡"
+    },
+    {
+      "tag": "carousel-item",
+      "category": "special",
+      "interactive": false,
+      "offlineCapable": true,
+      "props": [
+        "children"
+      ],
+      "events": [],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "轮播项"
+    },
+    {
+      "tag": "chip-input",
+      "category": "special",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "value",
+        "onChange",
+        "placeholder",
+        "maxTags",
+        "disabled"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "标签输入组件"
+    },
+    {
+      "tag": "flashcard-flip",
+      "category": "special",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "front",
+        "back",
+        "onFlip",
+        "variant",
+        "style"
+      ],
+      "events": [
+        "onFlip",
+        "onClick"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "翻转卡片（学习模式高频）"
+    },
+    {
+      "tag": "link",
+      "category": "special",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "href",
+        "variant",
+        "target",
+        "rel",
+        "style",
+        "className",
+        "children",
+        "onClick"
+      ],
+      "events": [
+        "onClick"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "87162.e2ee4f59a7.js",
+      "summaryZh": "超链接"
+    },
+    {
+      "tag": "native-menu",
+      "category": "special",
+      "interactive": true,
+      "offlineCapable": true,
+      "props": [
+        "items",
+        "disabled"
+      ],
+      "events": [
+        "onSelect"
+      ],
+      "tier": "tier2_nice",
+      "sourceChunk": "656837.00e89987ad.js",
+      "summaryZh": "原生上下文菜单"
+    },
+    {
+      "tag": "celebration",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "type"
+      ],
+      "events": [],
+      "tier": "tier3_fallback",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "庆祝动画效果"
+    },
+    {
+      "tag": "chart",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "type",
+        "data",
+        "options"
+      ],
+      "events": [],
+      "tier": "tier3_fallback",
+      "sourceChunk": "905469.e8f942ac9f.js",
+      "summaryZh": "图表（需要宿主图表引擎渲染）"
+    },
+    {
+      "tag": "lottie",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "src",
+        "autoplay",
+        "loop"
+      ],
+      "events": [],
+      "tier": "tier3_fallback",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "Lottie 动画（需 CDN 资源）"
+    },
+    {
+      "tag": "pie-chart",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "data",
+        "colors",
+        "labels"
+      ],
+      "events": [],
+      "tier": "tier3_fallback",
+      "sourceChunk": "168251.01f2142fc6.js",
+      "summaryZh": "饼图（需要宿主渲染引擎）"
+    },
+    {
+      "tag": "segmented-bar-chart",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "data",
+        "labels"
+      ],
+      "events": [],
+      "tier": "tier3_fallback",
+      "sourceChunk": "168251.01f2142fc6.js",
+      "summaryZh": "分段条形图（需要宿主渲染引擎）"
+    },
+    {
+      "tag": "youtube",
+      "category": "visual",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "videoId"
+      ],
+      "events": [],
+      "tier": "tier3_fallback",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "YouTube 视频嵌入"
+    },
+    {
+      "tag": "carousel",
+      "category": "special",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "variant",
+        "autoPlay",
+        "interval",
+        "style",
+        "children"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier3_fallback",
+      "sourceChunk": "631989.40674ad7f5.js",
+      "summaryZh": "轮播组件（依赖宿主手势引擎）"
+    },
+    {
+      "tag": "date-picker",
+      "category": "special",
+      "interactive": true,
+      "offlineCapable": false,
+      "props": [
+        "value",
+        "onChange",
+        "min",
+        "max",
+        "format",
+        "disabled"
+      ],
+      "events": [
+        "onChange"
+      ],
+      "tier": "tier3_fallback",
+      "sourceChunk": "320514.a965f08438.js",
+      "summaryZh": "日期选择器（依赖宿主弹窗引擎）"
+    },
+    {
+      "tag": "html-view",
+      "category": "special",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "src",
+        "html",
+        "sandbox",
+        "onMessage"
+      ],
+      "events": [
+        "onMessage"
+      ],
+      "tier": "tier3_fallback",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "HTML 视图渲染（需要宿主沙箱通信）"
+    },
+    {
+      "tag": "read-only-html-view",
+      "category": "special",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "html",
+        "sandbox"
+      ],
+      "events": [],
+      "tier": "tier3_fallback",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "只读 HTML 视图"
+    },
+    {
+      "tag": "search-image",
+      "category": "special",
+      "interactive": false,
+      "offlineCapable": false,
+      "props": [
+        "query",
+        "images",
+        "onSelect"
+      ],
+      "events": [
+        "onSelect"
+      ],
+      "tier": "tier3_fallback",
+      "sourceChunk": "586064.c3eb8f5bc4.js",
+      "summaryZh": "图片搜索（需联网）"
+    },
+    {
+      "tag": "swipe-stack",
+      "category": "special",
+      "interactive": true,
+      "offlineCapable": false,
+      "props": [
+        "items",
+        "onSwipe",
+        "variant"
+      ],
+      "events": [
+        "onSwipe"
+      ],
+      "tier": "tier3_fallback",
+      "sourceChunk": "259288.b8f374b4a7.js",
+      "summaryZh": "滑动堆叠组件（依赖宿主手势）"
+    }
+  ],
+  "svgTags": [
+    "animate",
+    "animateTransform",
+    "circle",
+    "clipPath",
+    "defs",
+    "desc",
+    "ellipse",
+    "filter",
+    "foreignObject",
+    "g",
+    "line",
+    "linearGradient",
+    "marker",
+    "mask",
+    "path",
+    "pattern",
+    "polygon",
+    "polyline",
+    "radialGradient",
+    "rect",
+    "set",
+    "stop",
+    "svg",
+    "text",
+    "textPath",
+    "title",
+    "tspan",
+    "use"
+  ],
+  "designTokens": {
+    "spacing": [
+      "xs",
+      "sm",
+      "md",
+      "lg",
+      "xl",
+      "none",
+      "full"
+    ],
+    "radius": [
+      "sm",
+      "md",
+      "lg",
+      "none",
+      "full"
+    ],
+    "colors": {
+      "surface": [
+        "surface",
+        "surface-elevated",
+        "surface-elevated-secondary",
+        "surface-tertiary",
+        "surface-inverted",
+        "surface-secondary",
+        "surface-soft"
+      ],
+      "foreground": [
+        "foreground",
+        "primary",
+        "secondary",
+        "tertiary"
+      ],
+      "semantic": [
+        "info",
+        "success",
+        "warning",
+        "danger",
+        "caution"
+      ],
+      "palette": [
+        "gray-100",
+        "gray-200",
+        "gray-700",
+        "red-700",
+        "orange-700",
+        "yellow-700",
+        "green-700",
+        "blue-500",
+        "purple-700",
+        "pink-600",
+        "blue-a50",
+        "blue-a100",
+        "green-a50",
+        "green-a100",
+        "orange-a50",
+        "orange-a100",
+        "red-a50",
+        "red-a100",
+        "yellow-a50",
+        "yellow-a100",
+        "purple-a50",
+        "purple-a100",
+        "pink-a50",
+        "pink-a100"
+      ]
+    },
+    "sizes": [
+      "xs",
+      "sm",
+      "md",
+      "lg",
+      "xl",
+      "2xl",
+      "3xl"
+    ],
+    "icons": [
+      "alert-triangle",
+      "arrow-down",
+      "arrow-down-up",
+      "arrow-up",
+      "check-circle-filled",
+      "file-code",
+      "file-x",
+      "folder",
+      "folder-open",
+      "git-branch",
+      "github",
+      "laptop",
+      "server",
+      "check",
+      "close",
+      "chevron-down",
+      "chevron-up",
+      "chevron-left",
+      "chevron-right",
+      "search",
+      "settings",
+      "book-open",
+      "lightbulb",
+      "info",
+      "shield",
+      "target",
+      "sparkles",
+      "clock",
+      "calendar",
+      "user",
+      "star",
+      "heart",
+      "zap",
+      "brain",
+      "graduation-cap",
+      "file-text"
+    ]
+  },
+  "conversationVerification": {
+    "title": "Git学习摸底",
+    "totalAssistantMessages": 50,
+    "messagesWithDilV2": 50,
+    "interactiveMessageCount": 18,
+    "interactiveWidgetCount": 36,
+    "observedTags": [
+      "bold",
+      "box",
+      "button",
+      "caption",
+      "card",
+      "code",
+      "divider",
+      "grid",
+      "grid-item",
+      "icon",
+      "list",
+      "list-item",
+      "math",
+      "row",
+      "segmented-control",
+      "spacer",
+      "table",
+      "table-cell",
+      "table-row"
+    ],
+    "observedApis": [
+      "DIL.render",
+      "DIL.useAppData",
+      "DIL.useConstants",
+      "DIL.useState"
+    ],
+    "observedEvents": [
+      "onChange",
+      "onClick"
+    ],
+    "observedIcons": [
+      "alert-triangle",
+      "arrow-down",
+      "arrow-down-up",
+      "arrow-up",
+      "check-circle-filled",
+      "file-code",
+      "file-x",
+      "folder",
+      "folder-open",
+      "git-branch",
+      "github",
+      "laptop",
+      "server"
+    ],
+    "missingTags": [],
+    "missingApis": [],
+    "missingEvents": [],
+    "widgets": [
+      {
+        "id": "8d6765a6-baf7-4a6c-bccd-6d4da5d68297",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "86da8128-5a45-47a1-a41a-f14e5b7590d3",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "ec12b701-e004-48ff-a77f-317d5a344445",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "divider",
+          "grid",
+          "grid-item",
+          "icon"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": [
+          "folder"
+        ]
+      },
+      {
+        "id": "694e36c3-e0c9-432d-9f37-d22eb598c7a7",
+        "tags": [
+          "button",
+          "caption",
+          "card",
+          "divider",
+          "row",
+          "segmented-control"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onChange",
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "e0283295-20b0-458b-a707-3421f90a86fa",
+        "tags": [
+          "button",
+          "caption",
+          "card",
+          "divider",
+          "row"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "450b6e84-048a-42b6-ba1a-583e6a104a8d",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "divider",
+          "grid",
+          "grid-item",
+          "icon",
+          "row",
+          "segmented-control"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick",
+          "onChange"
+        ],
+        "icons": [
+          "folder",
+          "alert-triangle"
+        ]
+      },
+      {
+        "id": "48c0a956-d653-4517-8830-1bedeece1bd6",
+        "tags": [
+          "box",
+          "button",
+          "card",
+          "divider",
+          "grid",
+          "grid-item"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "4ea5dc11-ffa2-4e81-ab6e-4b36f1f1a5ad",
+        "tags": [
+          "button",
+          "card",
+          "divider",
+          "icon",
+          "row",
+          "spacer"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": [
+          "file-code"
+        ]
+      },
+      {
+        "id": "9dbcafe3-0964-4b4e-b25c-9358613fd273",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "divider",
+          "grid",
+          "grid-item",
+          "icon",
+          "row",
+          "segmented-control"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onChange",
+          "onClick"
+        ],
+        "icons": [
+          "file-code"
+        ]
+      },
+      {
+        "id": "ba2de24c-32ef-4570-9c40-500807b74bab",
+        "tags": [
+          "button",
+          "card",
+          "divider",
+          "row",
+          "spacer"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "d35e12cd-5cc4-4fa7-850f-9ca94b578c10",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "icon",
+          "row",
+          "spacer"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": [
+          "server",
+          "arrow-down",
+          "laptop",
+          "folder",
+          "file-code",
+          "file-code",
+          "file-code",
+          "folder",
+          "folder-open"
+        ]
+      },
+      {
+        "id": "e2ba7ee8-c43d-4ab4-b24e-0bee2f87491d",
+        "tags": [
+          "box",
+          "button",
+          "card",
+          "divider",
+          "grid",
+          "grid-item",
+          "icon",
+          "row"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": [
+          "server",
+          "arrow-down",
+          "laptop"
+        ]
+      },
+      {
+        "id": "abab53fa-ae48-4ce3-9667-934410308e34",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "divider",
+          "grid",
+          "grid-item",
+          "row",
+          "segmented-control"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onChange",
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "48efc21c-ce7d-4918-b5a0-e16c0b2e7aba",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "icon",
+          "row"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": [
+          "server",
+          "arrow-up",
+          "laptop"
+        ]
+      },
+      {
+        "id": "dc56e42a-542f-4ac6-ace7-fa2f8ec682a9",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "divider",
+          "row",
+          "segmented-control"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onChange",
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "c5562d42-03fb-4ab6-82bf-36d3bb829160",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "grid",
+          "grid-item",
+          "icon",
+          "row"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": [
+          "arrow-down",
+          "folder"
+        ]
+      },
+      {
+        "id": "da06207d-5f29-42ce-a20f-5952fb5f4b9f",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "card",
+          "grid",
+          "grid-item",
+          "table",
+          "table-cell",
+          "table-row"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": []
+      },
+      {
+        "id": "d7ccc1b2-cdb4-45a0-9ec5-1e7a0d623864",
+        "tags": [
+          "box",
+          "button",
+          "caption",
+          "icon",
+          "row"
+        ],
+        "apis": [
+          "DIL.useState"
+        ],
+        "events": [
+          "onClick"
+        ],
+        "icons": [
+          "arrow-down"
+        ]
+      }
+    ]
+  },
+  "limitations": [
+    "组件注册表提取基于静态分析压缩代码，部分动态生成的组件标签可能遗漏",
+    "组件属性列表基于源码字符串匹配，运行时通过 context/props 动态传入的属性未收录",
+    "SVG 图形组件的内部结构依赖模型生成的代码，无法穷举所有子标签",
+    "chart/pie-chart/segmented-bar-chart 等组件的渲染由宿主内部引擎完成，具体实现不可离线复用",
+    "date-picker 在桌面端依赖宿主原生弹窗，移动端使用 native-menu 降级",
+    "carousel 的手势交互依赖宿主触摸事件代理，离线无法模拟",
+    "lottie 动画和 youtube 视频需加载外部 CDN 资源",
+    "html-view 组件需沙箱内 iframe 通信，完全离线时功能受限",
+    "本清单基于 REA 7.0.0 + DIL v15 单一版本快照，OpenAI 未来升级需重新提取"
+  ]
+}
