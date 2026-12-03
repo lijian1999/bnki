@@ -6,3 +6,4 @@ data/
 *.log
 dist-windows/
 .abhome/
+reports/
