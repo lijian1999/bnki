@@ -1041,4 +1041,46 @@ const questions = [
     expect(front).toContain('| Login.java | 新 | 旧 |');
     expect(front).toContain('| Order.java | 新 | 新 |');
   });
+
+  it('含 <button> 的 <box> 交互式组件不会被误判为选择题，正常存为 widget 且截图不错位', async () => {
+    const deckId = insertDeck();
+    const text = `## 5. reset：移动分支指针
+
+<box border radius="lg" padding={3} gap={3}>
+  {@body const [done,setDone]=DIL.useState(false)}
+  <svg viewBox="0 0 340 180" width="100%">
+    <circle cx="50" cy="139" r="20" stroke="#64748b" fill="none"/>
+    <text x="50" y="144">A</text>
+  </svg>
+  <caption textAlign="center">{done?"main 已经指向 B":"当前 main 指向 C"}</caption>
+  <button block onClick={()=>setDone(!done)}>{done?"重置演示":"执行 git reset --soft HEAD~1"}</button>
+</box>
+
+但是，移动分支指针之后还有问题。`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: {
+        deckId,
+        source: 'json',
+        conversation: conversation([text]),
+        images: [{ messageId: 'a0', domIndex: 0, type: 'component', dataUrl: PNG_DATA_URL }],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 1, media: 1, fallback: 0, widgets: 1, mismatch: 0, issues: [] });
+
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    const refs = widgetRefs(front);
+    expect(refs.length).toBe(1);
+    expect(refs[0].cover).toBe(`media/${PNG_HASH}.png`);
+    expect(front).not.toContain('当前 main 指向 C');
+    expect(front).toContain('但是，移动分支指针之后还有问题。');
+
+    const payload = readWidget(refs[0].hash);
+    expect(payload.kind).toBe('interactive');
+    expect((payload.bodies as string[]).some((b) => b.includes('useState(false)'))).toBe(true);
+    expect((payload.source as string)).toContain('<button');
+    expect(payload.tags).toEqual(expect.arrayContaining(['box', 'svg', 'caption', 'button']));
+  });
 });

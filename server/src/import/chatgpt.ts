@@ -1582,9 +1582,13 @@ function hasChoiceTemplate(node: DilNode): boolean {
   return (node.children ?? []).some(hasChoiceTemplate);
 }
 
-/** 判断一个 box 是不是选择题（radio-group 或 button）：选择题保留静态文字，不画成图。 */
+/**
+ * 判断一个 box 是不是选择题（含 radio-group / radio）：选择题保留静态文字，不画成图。
+ * 不能仅因含 `<button>` 就判为选择题：交互式演示组件（如 `<box>` 内嵌 `<svg>` + `<button>`）
+ * 同样会用按钮驱动本地状态，且用户脚本也只跳过含 radio 的块，否则还会造成截图队列错位。
+ */
 function isChoiceBox(node: DilNode): boolean {
-  if (node.tag === 'radio-group' || node.tag === 'radio' || node.tag === 'button') return true;
+  if (node.tag === 'radio-group' || node.tag === 'radio') return true;
   return (node.children ?? []).some(isChoiceBox);
 }
 
