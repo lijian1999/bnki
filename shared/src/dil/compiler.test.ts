@@ -87,6 +87,14 @@ function findAll(node: unknown, pred: (n: VNode) => boolean, out: VNode[] = []):
   return out;
 }
 
+/** 收集树里所有字符串子节点（文本节点在测试 harness 里就是字符串） */
+function collectStrings(node: unknown, out: string[] = []): string[] {
+  if (typeof node === 'string') { out.push(node); return out; }
+  if (!node || typeof node !== 'object') return out;
+  for (const c of (node as VNode).children ?? []) collectStrings(c, out);
+  return out;
+}
+
 describe('compileDilTemplate', () => {
   it('编译并执行 git commit 交互模板（useState / #each / #if / 模板字符串 / onClick）', () => {
     const bodies = ['const [committed,setCommitted]=DIL.useState(false)'];
@@ -193,6 +201,28 @@ describe('compileDilTemplate', () => {
     const svg = findAll(getTree(), (n) => n.tag === 'svg')[0];
     const svgText = findAll(svg, (n) => n.tag === 'text')[0];
     expect(svgText.children).toEqual(['**原样**']);
+  });
+
+  it('`<escape>` 标签内部原样保留文本，不当作标签解析', () => {
+    const src = `<box><escape><<<<<<< HEAD</escape></box>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const box = findAll(getTree(), (n) => n.tag === 'box')[0];
+    expect(collectStrings(box)).toContain('<<<<<<< HEAD');
+  });
+
+  it('文本节点里的 HTML 实体只解码一次，不再双重转义', () => {
+    const src = `<text>+&lt;&lt;&lt; A &gt;&gt;&gt;</text>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const text = findAll(getTree(), (n) => n.tag === 'text')[0];
+    expect(text.children).toEqual(['+<<< A >>>']);
+  });
+
+  it('跨表达式 `**{expr}**` 编译成 bold 组件，不留下字面 `**`', () => {
+    const src = `<box>{#each [{name:"甲"},{name:"乙"}] as item}<text>**{item.name}**</text>{/each}</box>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const bolds = findAll(getTree(), (n) => n.tag === 'bold');
+    expect(bolds.map((b) => b.children)).toEqual([['甲'], ['乙']]);
+    expect(collectStrings(getTree()).filter((s) => s.includes('**'))).toEqual([]);
   });
 
   it('表达式抛异常时由 __dil.safe 兜底不崩溃', () => {

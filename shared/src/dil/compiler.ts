@@ -281,6 +281,20 @@ function parseInner(ctx: Ctx, inIf: boolean): InnerResult {
         return { nodes, stop: null };
       }
       const tag = parseTag(ctx);
+      // `<escape>` 是原样文本容器：内部内容不参与标签/表达式解析，直接作为文本节点
+      if (tag.name === 'escape') {
+        if (tag.selfClose) continue; // `<escape/>` 为空
+        const closeIdx = src.indexOf('</escape>', ctx.pos);
+        if (closeIdx < 0) {
+          // 找不到闭合标签：剩余内容全部当文本
+          nodes.push({ type: 'text', content: src.slice(ctx.pos) });
+          ctx.pos = src.length;
+        } else {
+          nodes.push({ type: 'text', content: src.slice(ctx.pos, closeIdx) });
+          ctx.pos = closeIdx + '</escape>'.length;
+        }
+        continue;
+      }
       const children = tag.selfClose ? [] : parseInner(ctx, false).nodes;
       nodes.push({ type: 'tag', name: tag.name, attrs: tag.attrs, children });
       continue;
@@ -359,8 +373,49 @@ function esc(s: string): string {
     .replace(/\r/g, '\\r');
 }
 
+/** 解码文本节点里的 HTML 实体，避免 mdInline 再次转义成 `&amp;lt;` */
+function decodeEntities(s: string): string {
+  const named: Record<string, string> = {
+    lt: '<', gt: '>', amp: '&', quot: '"', apos: "'",
+  };
+  return s.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, body: string) => {
+    if (body[0] === '#') {
+      const hex = body[1] === 'x' || body[1] === 'X';
+      const code = parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
+      if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return m;
+      return String.fromCodePoint(code);
+    }
+    return named[body] ?? m;
+  });
+}
+
 function genChildren(nodes: AstNode[], inSvg: boolean): string {
-  const parts = nodes.map((n) => genNode(n, inSvg)).filter((s) => s && s !== '""');
+  const parts: string[] = [];
+  let i = 0;
+  while (i < nodes.length) {
+    // 跨表达式粗体：`**{expr}**` 被切成「文本 **」「表达式」「文本 **」三个节点，
+    // mdInline 无法跨节点配对，这里直接合成 bold 组件。
+    if (!inSvg && i + 2 < nodes.length) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const c = nodes[i + 2];
+      if (a.type === 'text' && b.type === 'expr' && c.type === 'text') {
+        const tail = /\*\*\s*$/.exec(a.content);
+        if (tail && /^\s*\*\*/.test(c.content)) {
+          const prefix = a.content.slice(0, tail.index);
+          const suffix = c.content.replace(/^\s*\*\*/, '');
+          if (!/^\s*$/.test(prefix)) parts.push(genText({ type: 'text', content: prefix }, inSvg));
+          parts.push(`__dil.h("bold", null, ${genNode(b, inSvg)})`);
+          if (!/^\s*$/.test(suffix)) parts.push(genText({ type: 'text', content: suffix }, inSvg));
+          i += 3;
+          continue;
+        }
+      }
+    }
+    const s = genNode(nodes[i], inSvg);
+    if (s && s !== '""') parts.push(s);
+    i++;
+  }
   return parts.join(', ');
 }
 
@@ -374,7 +429,7 @@ function genNode(node: AstNode, inSvg: boolean): string {
 }
 
 function genText(node: TextNode, inSvg: boolean): string {
-  const c = node.content;
+  const c = decodeEntities(node.content);
   if (/^\s*$/.test(c)) {
     if (c.includes('\n')) return '';
     return `"${esc(c)}"`;

@@ -455,6 +455,26 @@ describe('交互控件渲染', () => {
   });
 });
 
+describe('text 组件保留空白', () => {
+  it('preserveWhitespace 设置 pre-wrap 并保留换行，默认 text 不设置 white-space', () => {
+    const s = mount(`
+      DIL.render(function () {
+        return h('stack', null,
+          h('text', { preserveWhitespace: true }, ${JSON.stringify('a\nb')}),
+          h('text', null, ${JSON.stringify('c\nd')}));
+      });
+    `);
+    const texts = s.root.querySelectorAll('[data-dil="text"]');
+    expect(texts.length).toBe(2);
+    const keep = texts[0] as HTMLElement;
+    const plain = texts[1] as HTMLElement;
+    expect(keep.style.whiteSpace).toBe('pre-wrap');
+    expect(keep.textContent).toContain('\n');
+    expect(plain.style.whiteSpace).toBe('');
+    expect(s.errors).toEqual([]);
+  });
+});
+
 describe('全部组件均可离线渲染', () => {
   it('67 个组件都能产出带 data-dil 的宿主元素且无运行错误', () => {
     const children = SUPPORTED_DIL_COMPONENTS

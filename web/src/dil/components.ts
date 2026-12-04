@@ -1071,6 +1071,8 @@ const RUNTIME_BODY = String.raw`
       api.attr('data-size', p.size ? String(p.size) : 'md');
       api.attr('data-tone', p.tone || p.color || '');
       api.attr('data-block', p.block ? '1' : '0');
+      // 保留原始空白与换行：沙箱默认按 inline 折叠空白，会把多行文本合并成一行。
+      if (p.preserveWhitespace) api.el.style.whiteSpace = 'pre-wrap';
       if (p.align) api.el.style.textAlign = String(p.align);
       if (p.strong) api.attr('data-strong', '1');
       if (p.muted) api.attr('data-muted', '1');
