@@ -16,6 +16,7 @@ import { toast } from '../ui/toast';
 import { WidgetRichText } from '../ui/WidgetRichText';
 import { fmtMDHM } from '../format';
 import { canSpeak, hideClozes, ttsText, utter } from '../tts';
+import { copyCardLink } from '../cardLink';
 import { customTimeMenu, studyMenu, type StudyOps } from './studyMenus';
 import { errText } from './util';
 import StudyIntro from './StudyIntro';
@@ -499,6 +500,8 @@ function StudyView(props: { target: StudyTarget }): JSX.Element | null {
     clearHeight: resetHeight,
     due: (due, text) => manualDue(c, due, text),
     mark: (action, msg) => manual(c, action, msg),
+    speaking,
+    toggleSpeak: () => speak(c, view.ans, qSrc),
   });
 
   const onKey = (e: KeyboardEvent): void => {
@@ -605,7 +608,7 @@ function StudyView(props: { target: StudyTarget }): JSX.Element | null {
                   {label}（{pos.idx + 1}/{pos.queue.length}）· {CARD_TYPE_NAMES[card.cardType]}
                 </span>
                 <span style={{ width: 100, display: 'flex', justifyContent: 'flex-end' }}>
-                  <button className={`icon-btn${speaking ? ' on' : ''}`} onClick={() => speak(card, view.ans, qSrc)} title={speaking ? '停止朗读' : '朗读（R）'}>🔈</button>
+                  <button className="icon-btn" onClick={() => copyCardLink(card.id)} title="复制链接">🔗</button>
                   <button className="icon-btn" onClick={() => openEditor({ deckId, cardId: card.id })} title="编辑（E）">✎</button>
                   <button
                     className="icon-btn"

@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import HomePage from './pages/HomePage';
 import DeckPage from './pages/DeckPage';
+import CardRedirectPage from './pages/CardRedirectPage';
 import StatsPage from './pages/StatsPage';
 import SettingsPage from './pages/SettingsPage';
 import EditorModal from './editor/EditorModal';
@@ -34,6 +35,7 @@ export default function App() {
           <Route path="/trash" element={<HomePage view="trash" />} />
           <Route path="/folder/:folderId" element={<HomePage view="folder" />} />
           <Route path="/deck/:deckId" element={<DeckPage />} />
+          <Route path="/card/:cardId" element={<CardRedirectPage />} />
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>

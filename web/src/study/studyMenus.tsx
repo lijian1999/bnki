@@ -32,6 +32,10 @@ export interface StudyOps {
   due: (due: number, text: string) => void;
   /** 完成学习 / 彻底忘记。 */
   mark: (action: 'master' | 'forget', msg: string) => void;
+  /** 是否正在朗读当前卡片。 */
+  speaking: boolean;
+  /** 开始或停止朗读当前卡片。 */
+  toggleSpeak: () => void;
 }
 
 const FONT_SIZES: [FontSize, string][] = [
@@ -96,6 +100,7 @@ export function studyMenu(ops: StudyOps, decks: DeckSummary[]): MenuItem[] {
   const { card } = ops;
   const cur = resolveStudyCfg(ops.deck?.studyCfg, ops.settings);
   return [
+    { label: ops.speaking ? '停止朗读' : '朗读', icon: '🔈', kbd: 'R', onClick: () => ops.toggleSpeak() },
     { label: '学习设置', icon: '⚙', onClick: () => useUI.getState().openDialog('studySettings', ops.deckId) },
     { label: '朗读偏好', icon: '🔈', onClick: () => useUI.getState().openDialog('ttsPrefs', ops.deckId) },
     '-',

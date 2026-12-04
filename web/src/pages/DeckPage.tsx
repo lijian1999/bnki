@@ -721,7 +721,7 @@ export default function DeckPage() {
     };
   }, []);
 
-  // 卡片定位：链接跳转带 ?card=<id>，展开所在目录链、选中、滚到中间并闪一下
+  // 卡片定位：链接跳转带 ?card=<id>，展开所在目录链、选中、滚到中间并闪一下；带 &open=view 时直接打开预览弹窗
   useEffect(() => {
     const cardParam = params.get('card');
     if (!cardParam) {
@@ -730,15 +730,26 @@ export default function DeckPage() {
     }
     if (jumpedRef.current === cardParam || !deck || itemsQ.data === undefined) return;
     jumpedRef.current = cardParam;
+    const shouldOpenView = params.get('open') === 'view';
     const target = items.find((x) => x.id === cardParam);
     if (target?.kind === 'card') {
       // 卡片可能被折叠的目录挡住，先把链上的目录都展开
-      for (const sid of sectionPaths(items)[cardParam] ?? []) {
+      const ancestorIds = sectionPaths(items)[cardParam] ?? [];
+      for (const sid of ancestorIds) {
         const s = items.find((x) => x.id === sid);
         if (s && s.kind === 'section' && s.collapsed) patchItem(sid, { collapsed: false });
       }
       anchorRef.current = cardParam;
       setSel(new Set([cardParam]));
+      if (shouldOpenView) {
+        // 刚展开的目录尚未重渲染进 visibleCards，用展开后的列表计算可见卡片并打开预览弹窗
+        const expanded = new Set(ancestorIds);
+        const nextItems = items.map((x) => (x.kind === 'section' && expanded.has(x.id) ? { ...x, collapsed: false } : x));
+        const nextCardIds = buildRows(nextItems, '')
+          .filter((r) => r.kind === 'cards')
+          .flatMap((r) => (r.kind === 'cards' ? r.cards.map((c) => c.id) : []));
+        openStudy({ deckId, viewer: true, cardIds: nextCardIds.includes(cardParam) ? nextCardIds : [cardParam], cardId: cardParam });
+      }
       // 展开后要等重渲染，元素才出现在 DOM 里
       let left = 25;
       const step = (): void => {
@@ -754,7 +765,7 @@ export default function DeckPage() {
       step();
     }
     setParams({}, { replace: true });
-  }, [params, items, deck, itemsQ.data, setParams, patchItem]);
+  }, [params, items, deck, itemsQ.data, setParams, patchItem, deckId, openStudy]);
 
   // 框选用的卡片矩形（只有卡片，目录标题不参与）
   const cardRects = (): { id: ID; rect: Rect }[] => {

@@ -421,3 +421,25 @@ describe('卡片高度', () => {
     expect(document.querySelector('.study-grip')).toBeNull();
   });
 });
+
+describe('右上角复制链接与菜单内朗读', () => {
+  it('右上角点击复制链接写入 /card/<id>', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderStudy();
+    await openViewer(['c2'], 'c2');
+    const copyBtn = screen.getByTitle('复制链接');
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/card/c2`));
+  });
+
+  it('更多菜单中点击朗读开始朗读当前卡片', async () => {
+    const { speak } = stubSpeech();
+    renderStudy();
+    await openViewer(['c2'], 'c2');
+    fireEvent.click(screen.getByTitle('更多'));
+    const speakItem = await screen.findByText('朗读');
+    fireEvent.click(speakItem);
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+  });
+});

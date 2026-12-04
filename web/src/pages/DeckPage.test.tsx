@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, type CardItem, type CardState, type DeckSummary, type
 import { plainText } from '@bnki/shared/markdown';
 import DeckPage from './DeckPage';
 import Overlays from '../ui/Overlays';
+import { useUI } from '../store';
 
 let calls: { url: string; method: string; body?: unknown }[];
 let itemsArr: Item[];
@@ -289,6 +290,9 @@ function clickSpeakBtn(): void {
 }
 
 describe('朗读（按设置）', () => {
+  beforeEach(() => {
+    useUI.getState().closeStudy();
+  });
   it('loop：读完最后一张从第一张重新开始', async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const { speak } = stubSpeech();
@@ -324,5 +328,55 @@ describe('朗读（按设置）', () => {
     const qa = itemsArr.find((x) => x.kind === 'card' && x.cardType === 'qa') as CardItem;
     expect(spokenText(speak, 1)).toBe(plainText(qa.front));
     expect(spokenText(speak, 1)).not.toContain('答案2');
+  });
+});
+
+describe('卡片直达与复制链接', () => {
+  beforeEach(() => {
+    useUI.getState().closeStudy();
+  });
+
+  it('带 ?card=<id>&open=view 时展开折叠目录并直接打开预览弹窗', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    itemsArr = baseItems().map((x) => (x.id === 'B' && x.kind === 'section' ? { ...x, collapsed: true } : x));
+    renderDeck('/deck/d1?card=c2&open=view');
+    await waitTitle();
+    await waitFor(() => {
+      const st = useUI.getState().study;
+      expect(st).toBeTruthy();
+      expect(st?.viewer).toBe(true);
+      if (st?.viewer) {
+        expect(st.deckId).toBe('d1');
+        expect(st.cardId).toBe('c2');
+        expect(st.cardIds).toContain('c2');
+      }
+    });
+  });
+
+  it('卡片菜单点击“复制链接”写入 /card/<id>', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    // FloatToolbar 依赖 #main 容器
+    const main = document.createElement('main');
+    main.id = 'main';
+    document.body.appendChild(main);
+    try {
+      const { container } = renderDeck();
+      await waitTitle();
+      const cardEl = container.querySelector<HTMLElement>('.mini-card[data-item="c1"]');
+      expect(cardEl).toBeTruthy();
+      fireEvent.click(cardEl!);
+      const moreBtn = await waitFor(() => {
+        const b = main.querySelector<HTMLButtonElement>('button[title="更多"]');
+        expect(b).toBeTruthy();
+        return b!;
+      });
+      fireEvent.click(moreBtn);
+      const copyItem = await screen.findByText('复制链接');
+      fireEvent.click(copyItem);
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/card/c1`));
+    } finally {
+      main.remove();
+    }
   });
 });
