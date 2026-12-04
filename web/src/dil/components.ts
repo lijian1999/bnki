@@ -135,14 +135,14 @@ const RUNTIME_BODY = String.raw`
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  /** 行内 Markdown：粗体、代码、斜体、删除线。 */
+  /** 行内 Markdown：粗体、代码、斜体、删除线；外层加 dil-md，让沙箱 CSS 给行内代码加灰底 chip。 */
   function mdInline(str) {
     var s = escapeText(str);
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/\u0060([^\u0060]+)\u0060/g, '<code>$1</code>');
     s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
     s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-    return h('span', { html: s });
+    return h('span', { class: 'dil-md', html: s });
   }
 
   /** 块级 Markdown 兜底：段落、无序/有序列表、标题、行内样式。 */

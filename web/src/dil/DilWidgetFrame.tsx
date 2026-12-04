@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { compileDilTemplate, type DilWidgetPayload } from '@bnki/shared';
 import { buildSandboxHtml } from './sandboxHtml';
+import { sampleCoverBackground } from './coverBackground';
 
 export interface DilWidgetFrameProps {
   widgetHash: string;
@@ -28,6 +29,15 @@ function newInstance(): string {
   return `dil-${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
 }
 
+/** 去掉导入时残留的模板表达式，避免工具栏标题显示 {...}。 */
+function cleanWidgetTitle(raw: string | undefined): string {
+  return String(raw ?? '')
+    .replace(/\{[^}]*\}/g, '')
+    .replace(/\{[^}]*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** 沙箱上报的高度做钳制，避免异常值把页面撑爆或压扁。 */
 function clampHeight(value: number): number {
   if (!Number.isFinite(value)) return MIN_HEIGHT;
@@ -45,6 +55,19 @@ export function DilWidgetFrame(props: DilWidgetFrameProps): JSX.Element {
   const [height, setHeight] = useState(0);
   const [live, setLive] = useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>(currentTheme);
+  // 透明封面需要补一层底色，否则深色主题下会变成黑底、看不清内容。
+  const [coverBg, setCoverBg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCoverBg(null);
+    void sampleCoverBackground(coverSrc).then((bg) => {
+      if (!cancelled) setCoverBg(bg);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [coverSrc]);
 
   // 拉取并编译 widget：编译失败（比如含暂不支持的组件）也算加载失败，直接降级到封面图。
   useEffect(() => {
@@ -118,10 +141,10 @@ export function DilWidgetFrame(props: DilWidgetFrameProps): JSX.Element {
     };
   }, []);
 
-  const title = payload?.title || alt || '交互组件';
+  const title = cleanWidgetTitle(payload?.title) || cleanWidgetTitle(alt) || '交互组件';
   const degraded = failed || sandboxError !== '';
   const showLive = live && !degraded && srcDoc !== '';
-  const frameHeight = clampHeight(height || 320);
+  const frameHeight = clampHeight(height || MIN_HEIGHT);
 
   return (
     <div style={{ border: '1px solid var(--line)', borderRadius: 14, background: 'var(--panel)', overflow: 'hidden' }}>
@@ -149,7 +172,7 @@ export function DilWidgetFrame(props: DilWidgetFrameProps): JSX.Element {
         </button>
       </div>
       {!showLive && (
-        <div style={{ position: 'relative', background: 'var(--panel-2)' }}>
+        <div style={{ position: 'relative', background: coverBg ?? 'var(--panel-2)' }}>
           <img src={coverSrc} alt={alt || ''} style={{ display: 'block', width: '100%' }} />
           {degraded && (
             <div style={{

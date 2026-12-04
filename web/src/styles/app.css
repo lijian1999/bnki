@@ -521,7 +521,8 @@ kbd { font: 12px ui-monospace, Menlo, monospace; background: var(--panel-2); bor
 
 /* ---------- 交互组件（widget） ---------- */
 /* 列表页 / 静态预览：封面图 + 右上角可交互角标（不加载 iframe） */
-.md .widget-wrap { position: relative; display: block; margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel-2); }
+/* 封面截图来自浅色主题、带透明底，统一补白底；深色主题下才不会变成黑底看不清。 */
+.md .widget-wrap { position: relative; display: block; margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
 .md .widget-wrap img { display: block; width: 100%; margin: 0; }
 .md .widget-badge {
   position: absolute; top: 8px; right: 8px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;

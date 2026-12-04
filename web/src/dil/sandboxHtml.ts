@@ -433,7 +433,8 @@ export function buildSandboxHtml(compiledCode: string, opts: SandboxOptions): st
     // 高度上报：内容变化 / 每次渲染后都通知宿主，宿主据此调整 iframe 高度。
     'var __dilLastH = -1;',
     'function __dilMeasure() {',
-    '  var h = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0, 80);',
+    // 只测 body：documentElement.scrollHeight 等于 iframe 当前视口高，会把短组件撑高、长组件测偏小。
+    '  var h = Math.max(document.body.scrollHeight || 0, 80);',
     '  if (h === __dilLastH) return;',
     '  __dilLastH = h;',
     '  try { window.parent.postMessage({ type: \'dil:resize\', id: window.__dilId, height: h }, \'*\'); } catch (e) {}',
@@ -442,6 +443,12 @@ export function buildSandboxHtml(compiledCode: string, opts: SandboxOptions): st
     '  if (window.requestAnimationFrame) requestAnimationFrame(__dilMeasure);',
     '  else setTimeout(__dilMeasure, 0);',
     '};',
+    // 首次渲染后内容可能还在变化（字体加载、图片解码），补几次重新测量。
+    'window.addEventListener(\'load\', __dilMeasure);',
+    'if (document.fonts && document.fonts.ready) {',
+    '  document.fonts.ready.then(function () { __dilMeasure(); });',
+    '}',
+    'setTimeout(__dilMeasure, 100);',
     'if (window.ResizeObserver) {',
     '  var ro = new ResizeObserver(function () { __dilMeasure(); });',
     '  ro.observe(document.documentElement);',

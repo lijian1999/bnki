@@ -213,13 +213,25 @@ return undefined;
     return restore;
   }
 
+  /** 取节点所在页面的实际背景色：向上找第一个不透明的背景，找不到就用白色。
+   *  组件自身的背景往往来自父容器，domToPng 不带上它就会截出透明底，深色主题下看不见。 */
+  function pageBackground(node) {
+    let el = node;
+    while (el && el !== document.documentElement) {
+      const bg = getComputedStyle(el).backgroundColor;
+      if (bg && bg !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(bg)) return bg;
+      el = el.parentElement;
+    }
+    return '#ffffff';
+  }
+
   /** 截图一个节点：先内联跨域图片、实体化伪元素，截完把页面还原。
    *  行内徽章按 1 倍截，避免在正文里显得比文字大一倍；块级组件用 2 倍保证清晰。 */
   async function captureNode(node, scale = 2) {
     const imgs = await inlineCrossOriginImages(node);
     const pseudos = materializePseudo(node);
     try {
-      return await MS.domToPng(node, { scale });
+      return await MS.domToPng(node, { scale, backgroundColor: pageBackground(node) });
     } finally {
       for (const s of pseudos) s.remove();
       for (const [img, src] of imgs) img.src = src;

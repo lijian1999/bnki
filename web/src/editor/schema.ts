@@ -10,6 +10,7 @@ import { TableKit } from '@tiptap/extension-table';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight';
 import { formatWidgetSrc } from '@bnki/shared';
+import { sampleCoverBackground } from '../dil/coverBackground';
 import { createLowlight, common } from 'lowlight';
 import { MarkdownSerializer, type MarkdownSerializerState } from 'prosemirror-markdown';
 import type { Node as PMNode } from '@tiptap/pm/model';
@@ -157,6 +158,10 @@ export const DilWidget = Node.create({
     const img = document.createElement('img');
     img.src = String(node.attrs.cover || '');
     img.alt = alt;
+    // 透明封面补一层推断出来的底色，深色主题下才不会变成黑底看不清。
+    void sampleCoverBackground(img.src).then((bg) => {
+      if (bg) dom.style.backgroundColor = bg;
+    });
 
     dom.appendChild(head);
     dom.appendChild(img);
