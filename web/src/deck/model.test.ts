@@ -45,6 +45,12 @@ describe('buildRows', () => {
     expect(visibleIds(rows)).toEqual(['A', 'c1', 'B', 'c2', 'c3', 'C']);
   });
 
+  it('卡片行带上所属目录级别，不在目录下的为 0', () => {
+    const items: Item[] = [card('c0'), sec('A', 1), card('c1'), sec('B', 2), card('c2'), sec('C', 1), card('c3')];
+    const levels = buildRows(items, '').flatMap((r) => (r.kind === 'cards' ? [r.level] : []));
+    expect(levels).toEqual([0, 1, 2, 1]);
+  });
+
   it('搜索时忽略折叠，只显示命中的卡片', () => {
     const a = sec('A', 1, true);
     const items2: Item[] = [a, card('c1', '苹果'), sec('B', 2), card('c2', '橘子')];

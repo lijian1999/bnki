@@ -58,6 +58,10 @@ function esc(s: string): string {
 
 type Level = 1 | 2 | 3 | 4 | 5;
 
+/** 卡片网格按所属目录级别缩进：一级对齐目录标题文字（21px），每级 +20px，与 .section-h 的缩进一致。 */
+const CARD_INDENT_BASE = 21;
+const CARD_INDENT_STEP = 20;
+
 /** 本机按卡片集记住最近一次新建的目录和它的级别（新建后改了级别也跟着改），下次新建沿用这个级别。 */
 const lastSectionKey = (deckId: ID): string => `bnki.lastSection.${deckId}`;
 
@@ -1275,7 +1279,11 @@ export default function DeckPage() {
                 r.kind === 'section' ? (
                   sectionRow(r.item, r.count)
                 ) : (
-                  <div className={`card-grid${colsClass}`} key={`g${i}`}>
+                  <div
+                    className={`card-grid${colsClass}`}
+                    key={`g${i}`}
+                    style={r.level ? { paddingLeft: CARD_INDENT_BASE + (r.level - 1) * CARD_INDENT_STEP } : undefined}
+                  >
                     {r.cards.map(cardCell)}
                   </div>
                 ),

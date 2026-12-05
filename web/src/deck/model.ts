@@ -17,7 +17,7 @@ export function sectionBlock(items: Item[], sectionId: string): [number, number]
 /** 页面上要显示的行。q 是搜索词（去掉首尾空白、不区分大小写）。 */
 export type Row =
   | { kind: 'section'; item: SectionItem; count: number } // count = 这个目录块里的卡片数（含子目录里的）
-  | { kind: 'cards'; cards: CardItem[] }; // 连续的一组卡片，渲染成一个网格
+  | { kind: 'cards'; cards: CardItem[]; level: number }; // 连续的一组卡片，渲染成一个网格；level = 所属目录级别（0 = 不在目录下）
 
 function isMatch(c: CardItem, q: string): boolean {
   return plainText(`${c.front} ${c.hint} ${c.back}`).toLowerCase().includes(q);
@@ -27,11 +27,13 @@ export function buildRows(items: Item[], q: string): Row[] {
   const query = q.trim().toLowerCase();
   const rows: Row[] = [];
   let grid: CardItem[] | null = null;
+  // 当前这组卡片所属的目录级别，0 = 还没遇到目录
+  let gridLevel = 0;
   // 折叠目录之后要隐藏到的层级（搜索时不用）
   let hiddenUntil: number | null = null;
   const flush = (): void => {
     if (grid) {
-      rows.push({ kind: 'cards', cards: grid });
+      rows.push({ kind: 'cards', cards: grid, level: gridLevel });
       grid = null;
     }
   };
@@ -40,6 +42,7 @@ export function buildRows(items: Item[], q: string): Row[] {
       if (!query && hiddenUntil !== null && it.level > hiddenUntil) return;
       hiddenUntil = null;
       flush();
+      gridLevel = it.level;
       const [, end] = sectionBlock(items, it.id);
       let n = 0;
       for (let j = idx + 1; j < end; j++) if (items[j].kind === 'card') n++;
