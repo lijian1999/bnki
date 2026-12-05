@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>保存到 bnki</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <aside class="sidepanel">
+    <div class="sp-header">
+      <div class="sp-brand">
+        <span class="bnki-logo-mini">b</span>
+        <span>保存到 bnki</span>
+      </div>
+      <div class="sp-header-right">
+        <span class="sp-conn" id="connBadge"><span class="sp-conn-dot"></span>已连接</span>
+        <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色">🌙</button>
+        <button class="icon-btn" id="refreshBtn" title="重新读取会话与目录">↻</button>
+      </div>
+    </div>
+
+    <!-- 离线视图 -->
+    <div id="offlineView" style="display:none;">
+      <div class="offline-box">
+        <div class="guide-icon">🔌</div>
+        <div class="offline-title">连不上本地 bnki 服务</div>
+        <div class="offline-desc">请先启动 bnki（默认端口 <code>localhost:18420</code>），然后点击重试。</div>
+        <button class="save-btn" id="retryBtn" style="height:32px;font-size:12.5px;margin-top:4px;">重试连接</button>
+      </div>
+    </div>
+
+    <!-- 引导空状态：当前标签页不是 ChatGPT 会话页 -->
+    <div id="guideView" style="display:none;">
+      <div class="guide-box">
+        <div class="guide-icon">💬</div>
+        <div class="guide-title" id="guideTitle">请切换到 ChatGPT 会话标签页</div>
+        <div class="guide-desc" id="guideDesc">打开一个 ChatGPT 对话后回到这里，或点击刷新重新读取。</div>
+        <button class="save-btn" id="guideRefreshBtn" style="height:32px;font-size:12.5px;margin-top:4px;">刷新</button>
+      </div>
+    </div>
+
+    <!-- 在线主视图 -->
+    <div id="onlineView" style="display:none;flex-direction:column;flex:1;min-height:0;">
+      <!-- 目标位置：卡片集 + 目录 -->
+      <div class="dest-section">
+        <div class="dest-row">
+          <span class="dest-label">卡片集</span>
+          <div class="picker-wrap" id="deckPickerWrap">
+            <button class="picker-trigger" id="deckTrigger">
+              <span class="val"><span class="val-text" id="deckValText">选择卡片集…</span></span>
+              <span class="caret">▼</span>
+            </button>
+            <div class="dropdown-menu" id="deckDropdown">
+              <div class="dd-search">
+                <input type="text" id="deckSearch" placeholder="搜索卡片集…" />
+              </div>
+              <div class="dd-list" id="deckList"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dest-row">
+          <span class="dest-label">目　录</span>
+          <div class="picker-wrap" id="sectionPickerWrap">
+            <button class="picker-trigger" id="sectionTrigger">
+              <span class="val"><span class="val-text" id="sectionValText">选择插入目录…</span></span>
+              <span class="caret">▼</span>
+            </button>
+            <div class="dropdown-menu" id="sectionDropdown">
+              <div class="dd-search">
+                <input type="text" id="sectionSearch" placeholder="搜索目录…" />
+              </div>
+              <div class="dd-list" id="sectionList"></div>
+              <div class="dd-footer" id="sectionFooter"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sync-hint" id="syncHint"></div>
+      </div>
+
+      <!-- 搜索 & 快捷勾选条 -->
+      <div class="filter-bar">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="msgSearch" placeholder="搜索会话消息内容…" />
+          <button class="search-clear" id="searchClear">×</button>
+        </div>
+        <div class="quick-row">
+          <div class="chip-group">
+            <button class="chip" id="btnSelectUnsaved">只选新增</button>
+            <button class="chip" id="btnSelectAll">全选</button>
+            <button class="chip" id="btnSelectAI" title="快捷勾选所有未保存的 AI 回答（也可手动改）">仅 AI</button>
+            <button class="chip" id="btnRangeMode" title="点首条再点尾条，自动选中区间（也支持 Shift+点击）">连选</button>
+          </div>
+          <label class="toggle-hide" id="hideSavedWrap">
+            <input type="checkbox" id="hideSavedCb" />
+            <span>隐藏已保存</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="range-banner" id="rangeBanner">
+        <span id="rangeBannerText">连选模式：点击起点消息，再点击终点消息即可选中整段</span>
+        <button class="mini-btn" id="rangeExitBtn">退出</button>
+      </div>
+
+      <!-- 消息列表 -->
+      <div class="msg-list" id="msgList"></div>
+
+      <!-- 底部操作条 -->
+      <div class="sp-footer">
+        <div class="progress-box" id="progressBox">
+          <div id="progressText">正在准备…</div>
+          <div class="progress-bar-track"><div class="progress-bar-fill" id="progressFill"></div></div>
+        </div>
+        <div class="result-banner" id="resultBanner">
+          <span id="resultText"></span>
+          <button class="result-link" id="resultLink">打开卡片集 ↗</button>
+        </div>
+        <div class="footer-row">
+          <div class="sel-summary">
+            <span class="sel-main" id="selMain">已选 0 / 0</span>
+            <span class="sel-sub" id="selSub">请选择要保存的消息</span>
+          </div>
+          <button class="save-btn" id="saveBtn">保存到 bnki</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </aside>
+
+  <script src="sidepanel.js" type="module"></script>
+</body>
+</html>

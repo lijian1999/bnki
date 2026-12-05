@@ -9,7 +9,9 @@ import { parseImportText } from '@bnki/shared/importText';
 import {
   frontHash,
   renderAnswerMarkdownWithImages,
+  renderUserMessageMarkdown,
   selectAssistantMessages,
+  selectConversationMessages,
   widgetHash,
   type CardReport,
   type CapturedImage,
@@ -18,6 +20,12 @@ import type { DilWidgetPayload } from '@bnki/shared';
 
 interface ImportRow { section: string | null; front: string; back: string }
 interface MdStep { type: 'section' | 'card'; level?: number; title?: string; front?: string }
+type CardMeta = { cardId: string; frontHash: string };
+interface ChatgptConvMeta {
+  cards: Record<string, string | CardMeta>;
+  lastSectionId?: string | null;
+  lastSyncedAt?: number | null;
+}
 
 export default async function register(app: FastifyInstance, ctx: Ctx): Promise<void> {
 
@@ -59,9 +67,49 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     return { cards: rows.length, sections: sectionsCount };
   });
 
+  app.get('/api/import/chatgpt/status', async (req) => {
+    const q = req.query as { deckId?: string; conversationId?: string };
+    const deckId = typeof q.deckId === 'string' ? q.deckId : '';
+    const conversationId = typeof q.conversationId === 'string' ? q.conversationId : '';
+    if (!deckId || !conversationId) throw badRequest('deckId 和 conversationId 必填');
+    const deck = ctx.db.prepare('SELECT id, display_cfg FROM decks WHERE id = ? AND deleted_at IS NULL').get(deckId) as
+      | { id: string; display_cfg: string }
+      | undefined;
+    if (!deck) throw notFound('卡片集不存在');
+
+    const displayCfg = JSON.parse(deck.display_cfg || '{}') as Record<string, unknown>;
+    const meta = readConvMeta(displayCfg, conversationId);
+    const cards = meta?.cards ?? {};
+    const savedMessageIds: string[] = [];
+    for (const [messageId, entry] of Object.entries(cards)) {
+      const cardId = typeof entry === 'string' ? entry : entry?.cardId;
+      if (!cardId) continue;
+      const row = ctx.db.prepare(
+        `SELECT id FROM items WHERE id = ? AND deck_id = ? AND kind = 'card' AND deleted_at IS NULL`,
+      ).get(cardId, deckId);
+      if (row) savedMessageIds.push(messageId);
+    }
+
+    let lastSectionId = meta?.lastSectionId ?? null;
+    if (lastSectionId) {
+      const section = ctx.db.prepare(
+        `SELECT id FROM items WHERE id = ? AND deck_id = ? AND kind = 'section' AND deleted_at IS NULL`,
+      ).get(lastSectionId, deckId);
+      if (!section) lastSectionId = null;
+    }
+    return { deckId, conversationId, savedMessageIds, lastSectionId, lastSyncedAt: meta?.lastSyncedAt ?? null };
+  });
+
   app.post('/api/import/chatgpt', async (req) => {
-    const body = req.body as { deckId?: string; source?: string; conversation?: unknown; images?: CapturedImage[] };
-    const { deckId, source = 'json', conversation, images = [] } = body;
+    const body = req.body as {
+      deckId?: string;
+      source?: string;
+      conversation?: unknown;
+      images?: CapturedImage[];
+      messageIds?: string[];
+      sectionId?: string | null;
+    };
+    const { deckId, source = 'json', conversation, images = [], messageIds, sectionId } = body;
     if (!deckId) throw badRequest('deckId 必填');
     const deck = ctx.db.prepare('SELECT id, display_cfg FROM decks WHERE id = ? AND deleted_at IS NULL').get(deckId) as
       | { id: string; display_cfg: string }
@@ -70,6 +118,21 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     if (source !== 'json') throw badRequest('source 必须是 json');
     if (!conversation || typeof conversation !== 'object') throw badRequest('conversation 必填');
     if (!Array.isArray(images)) throw badRequest('images 必须是数组');
+
+    if (messageIds !== undefined) {
+      if (!Array.isArray(messageIds) || messageIds.some((id) => typeof id !== 'string' || id.length === 0)) {
+        throw badRequest('messageIds 必须是字符串数组');
+      }
+      if (messageIds.length === 0) throw badRequest('请选择至少一条消息');
+    }
+
+    const targetSectionId = typeof sectionId === 'string' && sectionId !== '' ? sectionId : null;
+    if (targetSectionId !== null) {
+      const section = ctx.db.prepare(
+        `SELECT id FROM items WHERE id = ? AND deck_id = ? AND kind = 'section' AND deleted_at IS NULL`,
+      ).get(targetSectionId, deckId);
+      if (!section) throw badRequest('目录不存在');
+    }
 
     // 网页截图按消息分组：每条回答只用自己的图。
     const imagesByMessage = new Map<string, CapturedImage[]>();
@@ -84,66 +147,93 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
 
     const conv = conversation as Record<string, unknown>;
     const conversationId = String(conv.conversation_id ?? conv.id ?? '');
-    const messages = selectAssistantMessages(conv);
-    if (messages.length === 0) throw badRequest('没有找到 AI 回答');
+    const messages = messageIds === undefined
+      ? selectAssistantMessages(conv)
+      : selectConversationMessages(conv, messageIds);
+    if (messages.length === 0) {
+      throw badRequest(messageIds === undefined ? '没有找到 AI 回答' : '没有找到匹配的消息');
+    }
 
     const now = ctx.now();
     const displayCfg = JSON.parse(deck.display_cfg || '{}') as Record<string, unknown>;
-    type CardMeta = { cardId: string; frontHash: string };
-    const meta = (displayCfg.chatgptImport ?? {}) as {
-      conversationId?: string;
-      cards?: Record<string, string | CardMeta>;
-    };
-    const existing = meta.conversationId === conversationId ? { ...(meta.cards ?? {}) } : {};
-    let pos = getMaxPosition(ctx, deckId);
-    let cards = 0;
+    const prevMeta = readConvMeta(displayCfg, conversationId);
+    const existing: Record<string, string | CardMeta> = { ...(prevMeta?.cards ?? {}) };
+
+    // 预判哪些消息已有存活卡片，其余算新建，用来计算插入位置。
+    const aliveCards = new Map<string, { cardId: string; front: string }>();
+    for (const msg of messages) {
+      const entry = existing[msg.id];
+      const cardId = typeof entry === 'string' ? entry : entry?.cardId;
+      if (!cardId) continue;
+      const row = ctx.db.prepare(
+        `SELECT id, front FROM items WHERE id = ? AND deck_id = ? AND kind = 'card' AND deleted_at IS NULL`,
+      ).get(cardId, deckId) as { id: string; front: string } | undefined;
+      if (row) aliveCards.set(msg.id, { cardId: row.id, front: row.front });
+    }
+    const newCount = messages.filter((m) => !aliveCards.has(m.id)).length;
+    const positions = computeInsertPositions(ctx, deckId, targetSectionId, newCount);
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
     let media = 0;
     let fallback = 0;
+    let newIdx = 0;
     const widgetHashes = new Set<string>();
     const reports: (CardReport & { messageId: string })[] = [];
 
     ctx.db.transaction(() => {
       for (const msg of messages) {
-        const rendered = renderAnswerMarkdownWithImages(msg.text, imagesByMessage.get(msg.id) ?? [], {
-          saveMedia: (bytes, mime) => saveChatgptMediaBytes(ctx, bytes, mime),
-          saveWidget: (payload) => {
-            const saved = saveChatgptWidget(ctx, payload);
-            widgetHashes.add(saved.hash);
-            return saved;
-          },
-          messageId: msg.id,
-        });
-        media += rendered.media;
-        fallback += rendered.fallback;
-        reports.push({ messageId: msg.id, ...rendered.report });
-        const hash = frontHash(rendered.markdown);
-        const entry = existing[msg.id];
-        const cardId = typeof entry === 'string' ? entry : entry?.cardId;
-        const storedHash = typeof entry === 'object' ? entry.frontHash : null;
-        if (cardId) {
-          const row = ctx.db.prepare('SELECT id, front, deleted_at FROM items WHERE id = ? AND kind = ?').get(cardId, 'card') as
-            | { id: string; front: string; deleted_at: number | null }
-            | undefined;
-          if (row && row.deleted_at === null) {
-            // 内容没变就不写库；用户改过的卡片也不覆盖，避免重复导入冲掉编辑。
-            if (row.front !== rendered.markdown && (storedHash === null || frontHash(row.front) === storedHash)) {
-              ctx.db.prepare('UPDATE items SET front = ?, updated_at = ? WHERE id = ?').run(rendered.markdown, now, cardId);
-              ctx.db.prepare('INSERT INTO edit_logs (card_id, action, at) VALUES (?, ?, ?)').run(cardId, 'update', now);
-            }
-            existing[msg.id] = { cardId, frontHash: hash };
-            cards++;
-            continue;
-          }
+        const isUser = msg.role === 'user';
+        let markdown: string;
+        if (isUser) {
+          markdown = renderUserMessageMarkdown(msg.text);
+        } else {
+          const rendered = renderAnswerMarkdownWithImages(msg.text, imagesByMessage.get(msg.id) ?? [], {
+            saveMedia: (bytes, mime) => saveChatgptMediaBytes(ctx, bytes, mime),
+            saveWidget: (payload) => {
+              const saved = saveChatgptWidget(ctx, payload);
+              widgetHashes.add(saved.hash);
+              return saved;
+            },
+            messageId: msg.id,
+          });
+          markdown = rendered.markdown;
+          media += rendered.media;
+          fallback += rendered.fallback;
+          reports.push({ messageId: msg.id, ...rendered.report });
         }
-        pos++;
+        const hash = frontHash(markdown);
+        const alive = aliveCards.get(msg.id);
+        if (alive) {
+          const entry = existing[msg.id];
+          const storedHash = typeof entry === 'object' ? entry.frontHash : null;
+          // 内容没变就不写库；用户改过的卡片也不覆盖，避免重复导入冲掉编辑。
+          if (alive.front !== markdown && (storedHash === null || frontHash(alive.front) === storedHash)) {
+            ctx.db.prepare('UPDATE items SET front = ?, updated_at = ? WHERE id = ?').run(markdown, now, alive.cardId);
+            ctx.db.prepare('INSERT INTO edit_logs (card_id, action, at) VALUES (?, ?, ?)').run(alive.cardId, 'update', now);
+            existing[msg.id] = { cardId: alive.cardId, frontHash: hash };
+            updated++;
+          } else {
+            // 保留原有 frontHash，避免跳过时冲掉人工编辑的保护基准。
+            existing[msg.id] = { cardId: alive.cardId, frontHash: storedHash ?? hash };
+            skipped++;
+          }
+          continue;
+        }
         const id = newId();
+        const pos = positions[newIdx++];
         ctx.db.prepare(`INSERT INTO items (id, deck_id, kind, position, card_type, front, hint, back, created_at, updated_at)
-          VALUES (?, ?, 'card', ?, 'note', ?, '', '', ?, ?)`).run(id, deckId, pos, rendered.markdown, now, now);
+          VALUES (?, ?, 'card', ?, 'note', ?, '', '', ?, ?)`).run(id, deckId, pos, markdown, now, now);
         ctx.db.prepare('INSERT INTO edit_logs (card_id, action, at) VALUES (?, ?, ?)').run(id, 'create', now);
         existing[msg.id] = { cardId: id, frontHash: hash };
-        cards++;
+        created++;
       }
-      displayCfg.chatgptImport = { conversationId, cards: existing };
+      writeConvMeta(displayCfg, conversationId, {
+        cards: existing,
+        lastSectionId: sectionId !== undefined ? targetSectionId : prevMeta?.lastSectionId ?? null,
+        lastSyncedAt: now,
+      });
       ctx.db.prepare('UPDATE decks SET display_cfg = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(displayCfg), now, deckId);
     })();
 
@@ -157,7 +247,18 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
         r.missingText.length > 0,
     );
     const mismatch = reports.reduce((n, r) => n + Math.abs(r.visualNodes - r.componentImages), 0);
-    return { cards, media, fallback, widgets: widgetHashes.size, mismatch, issues, reports };
+    return {
+      cards: created + updated + skipped,
+      created,
+      updated,
+      skipped,
+      media,
+      fallback,
+      widgets: widgetHashes.size,
+      mismatch,
+      issues,
+      reports,
+    };
   });
 
   app.post('/api/import/markdown', async (req) => {
@@ -198,6 +299,83 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
 function assertDeckExists(ctx: Ctx, deckId: string): void {
   const deck = ctx.db.prepare('SELECT id FROM decks WHERE id = ? AND deleted_at IS NULL').get(deckId);
   if (!deck) throw notFound('卡片集不存在');
+}
+
+/** 读取某段会话的导入映射：优先 `chatgptImports`，回退兼容旧的 `chatgptImport`。 */
+function readConvMeta(displayCfg: Record<string, unknown>, conversationId: string): ChatgptConvMeta | undefined {
+  const imports = displayCfg.chatgptImports as Record<string, ChatgptConvMeta> | undefined;
+  const direct = imports && typeof imports === 'object' ? imports[conversationId] : undefined;
+  if (direct) return direct;
+  const legacy = displayCfg.chatgptImport as
+    | { conversationId?: string; cards?: Record<string, string | CardMeta> }
+    | undefined;
+  if (legacy && legacy.conversationId === conversationId) return { cards: legacy.cards ?? {} };
+  return undefined;
+}
+
+/** 写入某段会话的导入映射，同时保留旧字段与其它会话的记录。 */
+function writeConvMeta(displayCfg: Record<string, unknown>, conversationId: string, convMeta: ChatgptConvMeta): void {
+  const imports = (
+    displayCfg.chatgptImports && typeof displayCfg.chatgptImports === 'object'
+      ? displayCfg.chatgptImports
+      : {}
+  ) as Record<string, ChatgptConvMeta>;
+  // 把旧字段迁入多会话映射，确保同一卡片集里不同会话的记录互不覆盖。
+  const legacy = displayCfg.chatgptImport as
+    | { conversationId?: string; cards?: Record<string, string | CardMeta> }
+    | undefined;
+  if (
+    legacy &&
+    typeof legacy.conversationId === 'string' &&
+    legacy.conversationId &&
+    !imports[legacy.conversationId]
+  ) {
+    imports[legacy.conversationId] = { cards: legacy.cards ?? {} };
+  }
+  imports[conversationId] = convMeta;
+  displayCfg.chatgptImports = imports;
+  displayCfg.chatgptImport = { conversationId, cards: convMeta.cards };
+}
+
+/**
+ * 计算新建卡片的插入位置：未指定目录时追加到末尾；指定目录时插在该目录块末尾。
+ */
+function computeInsertPositions(ctx: Ctx, deckId: string, sectionId: string | null, newCount: number): number[] {
+  if (newCount === 0) return [];
+  if (!sectionId) {
+    const maxPos = getMaxPosition(ctx, deckId);
+    return Array.from({ length: newCount }, (_, i) => maxPos + 1 + i);
+  }
+  const items = ctx.db.prepare(
+    'SELECT id, kind, position, level FROM items WHERE deck_id = ? AND deleted_at IS NULL ORDER BY position, id',
+  ).all(deckId) as { id: string; kind: string; position: number; level: number | null }[];
+  const targetIdx = items.findIndex((it) => it.id === sectionId);
+  if (targetIdx < 0) return Array.from({ length: newCount }, (_, i) => getMaxPosition(ctx, deckId) + 1 + i);
+  const targetLevel = items[targetIdx].level ?? 1;
+  let boundaryIdx = items.length;
+  for (let i = targetIdx + 1; i < items.length; i++) {
+    if (items[i].kind === 'section' && (items[i].level ?? 1) <= targetLevel) {
+      boundaryIdx = i;
+      break;
+    }
+  }
+  const anchorIdx = boundaryIdx < items.length ? boundaryIdx - 1 : items.length - 1;
+  const nextIdx = boundaryIdx < items.length ? boundaryIdx : -1;
+  let anchorPos = items[anchorIdx].position;
+  let nextPos = nextIdx >= 0 ? items[nextIdx].position : null;
+  if (nextPos !== null && nextPos - anchorPos <= 1e-6) {
+    // 区间太小，先把整个卡片集按现有顺序重编号为 1, 2, 3, ... 再切分。
+    ctx.db.transaction(() => {
+      items.forEach((it, i) => ctx.db.prepare('UPDATE items SET position = ? WHERE id = ?').run(i + 1, it.id));
+    })();
+    anchorPos = anchorIdx + 1;
+    nextPos = nextIdx + 1;
+  }
+  if (nextPos !== null) {
+    const span = nextPos - anchorPos;
+    return Array.from({ length: newCount }, (_, i) => anchorPos + (span * (i + 1)) / (newCount + 1));
+  }
+  return Array.from({ length: newCount }, (_, i) => anchorPos + 1 + i);
 }
 
 /** 保存可离线组件档案：同一个 payload 的哈希固定，已存在就不重复写。 */

@@ -1084,3 +1084,381 @@ const questions = [
     expect(payload.tags).toEqual(expect.arrayContaining(['box', 'svg', 'caption', 'button']));
   });
 });
+
+const NOW = 1_700_000_000_000;
+
+/** 手工插入一条目录或卡片，方便构造已有卡片集结构。 */
+function insertItem(
+  deckId: string,
+  id: string,
+  kind: 'section' | 'card',
+  position: number,
+  opts: { level?: number; title?: string; front?: string } = {},
+): void {
+  if (kind === 'section') {
+    ctx.db.prepare(`INSERT INTO items (id, deck_id, kind, position, level, title, created_at, updated_at)
+      VALUES (?, ?, 'section', ?, ?, ?, ?, ?)`).run(id, deckId, position, opts.level ?? 1, opts.title ?? '', NOW, NOW);
+  } else {
+    ctx.db.prepare(`INSERT INTO items (id, deck_id, kind, position, card_type, front, hint, back, created_at, updated_at)
+      VALUES (?, ?, 'card', ?, 'note', ?, '', '', ?, ?)`).run(id, deckId, position, opts.front ?? '', NOW, NOW);
+  }
+}
+
+/** 按 position, id 排序后的条目摘要（目录取标题，卡片取正面）。 */
+function itemOrder(deckId: string): string[] {
+  return (ctx.db.prepare(`SELECT kind, title, front FROM items WHERE deck_id = ? AND deleted_at IS NULL ORDER BY position, id`)
+    .all(deckId) as any[]).map((r) => (r.kind === 'section' ? r.title : r.front));
+}
+
+/** 自定义对话：给定消息 id / role / 正文。 */
+function customConversation(conversationId: string, items: { id: string; role: 'user' | 'assistant'; text: string }[]): Record<string, unknown> {
+  return {
+    conversation_id: conversationId,
+    messages: items.map((m) => ({
+      id: m.id,
+      author: { role: m.role },
+      content: { content_type: 'text', parts: [m.text] },
+    })),
+  };
+}
+
+describe('GET /api/import/chatgpt/status', () => {
+  it('未导入过时返回空状态', async () => {
+    const deckId = insertDeck();
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-test`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      deckId,
+      conversationId: 'conv-test',
+      savedMessageIds: [],
+      lastSectionId: null,
+      lastSyncedAt: null,
+    });
+  });
+
+  it('导入后返回已保存的消息、目录与同步时间', async () => {
+    const deckId = insertDeck();
+    insertItem(deckId, 'sec1', 'section', 1, { title: '第一章' });
+    const conv = conversation(['回答一']);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u0', 'a0'], sectionId: 'sec1' },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const status = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-test`,
+    });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toEqual({
+      deckId,
+      conversationId: 'conv-test',
+      savedMessageIds: ['u0', 'a0'],
+      lastSectionId: 'sec1',
+      lastSyncedAt: NOW,
+    });
+  });
+
+  it('软删除卡片与目标目录后自动剔除', async () => {
+    const deckId = insertDeck();
+    insertItem(deckId, 'sec1', 'section', 1, { title: '第一章' });
+    const conv = conversation(['回答一']);
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u0', 'a0'], sectionId: 'sec1' },
+    });
+    const cards = ctx.db.prepare(`SELECT id, front FROM items WHERE deck_id = ? AND kind = 'card' ORDER BY position`).all(deckId) as any[];
+    expect(cards.length).toBe(2);
+    ctx.db.prepare('UPDATE items SET deleted_at = ? WHERE id = ?').run(NOW, cards[0].id);
+    ctx.db.prepare('UPDATE items SET deleted_at = ? WHERE id = ?').run(NOW, 'sec1');
+
+    const status = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-test`,
+    });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toMatchObject({ savedMessageIds: ['a0'], lastSectionId: null });
+  });
+
+  it('兼容只有旧字段 chatgptImport 的卡片集', async () => {
+    const deckId = insertDeck();
+    insertItem(deckId, 'card-old', 'card', 1, { front: '旧卡' });
+    ctx.db.prepare('UPDATE decks SET display_cfg = ? WHERE id = ?').run(
+      JSON.stringify({ chatgptImport: { conversationId: 'conv-test', cards: { a0: { cardId: 'card-old', frontHash: 'abc' } } } }),
+      deckId,
+    );
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-test`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ savedMessageIds: ['a0'], lastSectionId: null, lastSyncedAt: null });
+  });
+
+  it('缺少参数返回 400，卡片集不存在返回 404', async () => {
+    const deckId = insertDeck();
+    expect((await app.inject({ method: 'GET', url: `/api/import/chatgpt/status?conversationId=c` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/import/chatgpt/status?deckId=${deckId}` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/import/chatgpt/status?deckId=noexist&conversationId=c' })).statusCode).toBe(404);
+  });
+});
+
+describe('POST /api/import/chatgpt 按 messageIds 增量导入', () => {
+  it('只导入指定的用户消息与 AI 回答，顺序与对话一致', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-inc', [
+      { id: 'u0', role: 'user', text: '用户问题原文\n\n第二行' },
+      { id: 'a0', role: 'assistant', text: DIAGRAM },
+      { id: 'u1', role: 'user', text: '第二个问题' },
+      { id: 'a1', role: 'assistant', text: '第二个回答' },
+    ]);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u0', 'a0'] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 2, created: 2, updated: 0, skipped: 0 });
+
+    const items = ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card' ORDER BY position`).all(deckId) as any[];
+    expect(items.length).toBe(2);
+    // 用户消息原文完整保留（规范化换行、去掉首尾空白）
+    expect(items[0].front).toBe('用户问题原文\n\n第二行');
+    // AI 回答正常提取组件档案
+    expect(widgetRefs(items[1].front).length).toBe(1);
+    expect(mediaFiles().filter((f) => f.endsWith('.widget.json')).length).toBe(1);
+  });
+
+  it('空数组 messageIds 返回 400', async () => {
+    const deckId = insertDeck();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation(['回答']), messageIds: [] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toBe('请选择至少一条消息');
+  });
+
+  it('后续只传新增消息增量导入，已有卡片不受影响且状态累计', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-inc', [
+      { id: 'u0', role: 'user', text: '问题一' },
+      { id: 'a0', role: 'assistant', text: '回答一' },
+      { id: 'u1', role: 'user', text: '问题二' },
+      { id: 'a1', role: 'assistant', text: '回答二' },
+    ]);
+    const first = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u0', 'a0'] },
+    });
+    expect(first.statusCode).toBe(200);
+    const before = ctx.db.prepare(`SELECT id, front, position FROM items WHERE deck_id = ? AND kind = 'card' ORDER BY position`).all(deckId) as any[];
+
+    const second = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u1', 'a1'] },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toMatchObject({ cards: 2, created: 2, updated: 0, skipped: 0 });
+
+    const after = ctx.db.prepare(`SELECT id, front, position FROM items WHERE deck_id = ? AND kind = 'card' ORDER BY position`).all(deckId) as any[];
+    expect(after.slice(0, 2)).toEqual(before);
+
+    const status = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-inc`,
+    });
+    expect(status.json().savedMessageIds.sort()).toEqual(['a0', 'a1', 'u0', 'u1']);
+  });
+});
+
+describe('POST /api/import/chatgpt 指定 sectionId 插入目录块末尾', () => {
+  function buildDeck(): string {
+    const deckId = insertDeck();
+    insertItem(deckId, 'sec1', 'section', 1, { level: 1, title: 'H1 第一章' });
+    insertItem(deckId, 'cardA', 'card', 2, { front: '旧卡 A' });
+    insertItem(deckId, 'sec2', 'section', 3, { level: 2, title: 'H2 1.1 子节' });
+    insertItem(deckId, 'cardB', 'card', 4, { front: '旧卡 B' });
+    insertItem(deckId, 'sec3', 'section', 5, { level: 1, title: 'H1 第二章' });
+    insertItem(deckId, 'cardC', 'card', 6, { front: '旧卡 C' });
+    return deckId;
+  }
+
+  it('插在一级目录块末尾，位于嵌套子目录卡片之后、下一个一级目录之前', async () => {
+    const deckId = buildDeck();
+    const conv = conversation(['新回答一', '新回答二']);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a0', 'a1'], sectionId: 'sec1' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 2, created: 2 });
+    expect(itemOrder(deckId)).toEqual([
+      'H1 第一章',
+      '旧卡 A',
+      'H2 1.1 子节',
+      '旧卡 B',
+      '新回答一',
+      '新回答二',
+      'H1 第二章',
+      '旧卡 C',
+    ]);
+  });
+
+  it('插在嵌套子目录块末尾', async () => {
+    const deckId = buildDeck();
+    const conv = conversation(['新回答一', '新回答二', '新回答三']);
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a0', 'a1'], sectionId: 'sec1' },
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a2'], sectionId: 'sec2' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 1, created: 1 });
+    expect(itemOrder(deckId)).toEqual([
+      'H1 第一章',
+      '旧卡 A',
+      'H2 1.1 子节',
+      '旧卡 B',
+      '新回答一',
+      '新回答二',
+      '新回答三',
+      'H1 第二章',
+      '旧卡 C',
+    ]);
+  });
+
+  it('不存在或已删除的 sectionId 返回 400', async () => {
+    const deckId = buildDeck();
+    const conv = conversation(['回答']);
+    const missing = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a0'], sectionId: 'nosuch' },
+    });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().message).toBe('目录不存在');
+
+    ctx.db.prepare('UPDATE items SET deleted_at = ? WHERE id = ?').run(NOW, 'sec1');
+    const deleted = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a0'], sectionId: 'sec1' },
+    });
+    expect(deleted.statusCode).toBe(400);
+    expect(deleted.json().message).toBe('目录不存在');
+  });
+});
+
+describe('POST /api/import/chatgpt 重复勾选与编辑保护', () => {
+  it('重复导入未改动的消息：全部跳过', async () => {
+    const deckId = insertDeck();
+    const conv = conversation(['回答一']);
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a0'] },
+    });
+    const again = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a0'] },
+    });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ cards: 1, created: 0, updated: 0, skipped: 1 });
+  });
+
+  it('内容变化且未被用户编辑过：原地更新且位置不变', async () => {
+    const deckId = insertDeck();
+    const convOld = customConversation('conv-edit', [{ id: 'a0', role: 'assistant', text: '原始回答' }]);
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: convOld, messageIds: ['a0'] },
+    });
+    const before = ctx.db.prepare(`SELECT id, position FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any;
+
+    const convNew = customConversation('conv-edit', [{ id: 'a0', role: 'assistant', text: '更新后的回答' }]);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: convNew, messageIds: ['a0'] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 1, created: 0, updated: 1, skipped: 0 });
+
+    const after = ctx.db.prepare(`SELECT id, front, position FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any;
+    expect(after.id).toBe(before.id);
+    expect(after.position).toBe(before.position);
+    expect(after.front).toBe('更新后的回答');
+    expect(ctx.db.prepare('SELECT COUNT(*) AS n FROM edit_logs WHERE action = ?').get('update') as any).toEqual({ n: 1 });
+  });
+
+  it('用户手动修改过的卡片不被覆盖', async () => {
+    const deckId = insertDeck();
+    const convOld = customConversation('conv-edit', [{ id: 'a0', role: 'assistant', text: '原始回答' }]);
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: convOld, messageIds: ['a0'] },
+    });
+    const card = ctx.db.prepare(`SELECT id FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any;
+    ctx.db.prepare('UPDATE items SET front = ? WHERE id = ?').run('用户改过的内容', card.id);
+
+    const convNew = customConversation('conv-edit', [{ id: 'a0', role: 'assistant', text: '更新后的回答' }]);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: convNew, messageIds: ['a0'] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 1, created: 0, updated: 0, skipped: 1 });
+    expect((ctx.db.prepare(`SELECT front FROM items WHERE id = ?`).get(card.id) as any).front).toBe('用户改过的内容');
+  });
+});
+
+describe('POST /api/import/chatgpt 同一卡片集多段会话', () => {
+  it('不同会话的映射互不覆盖', async () => {
+    const deckId = insertDeck();
+    const convA = customConversation('conv-A', [{ id: 'a-a0', role: 'assistant', text: '会话 A 的回答' }]);
+    const convB = customConversation('conv-B', [{ id: 'a-b0', role: 'assistant', text: '会话 B 的回答' }]);
+    expect((await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: convA, messageIds: ['a-a0'] },
+    })).statusCode).toBe(200);
+    expect((await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: convB, messageIds: ['a-b0'] },
+    })).statusCode).toBe(200);
+
+    const statusA = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-A`,
+    });
+    const statusB = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-B`,
+    });
+    expect(statusA.json().savedMessageIds).toEqual(['a-a0']);
+    expect(statusB.json().savedMessageIds).toEqual(['a-b0']);
+    expect(itemOrder(deckId)).toEqual(['会话 A 的回答', '会话 B 的回答']);
+  });
+});

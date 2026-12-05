@@ -1622,22 +1622,14 @@ function componentSvg(node: DilNode): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${COMPONENT_WIDTH}" height="${height}" viewBox="0 0 ${COMPONENT_WIDTH} ${height}"><foreignObject x="0" y="0" width="${COMPONENT_WIDTH}" height="${height}">${html}</foreignObject></svg>`;
 }
 
-/** 从对话 JSON 里挑出要导入的 AI 正文回答：每条一张卡，不查重（重复由用户自己删）。 */
-export function selectAssistantMessages(conversation: unknown): ChatgptMessage[] {
-  const conv = conversation as Record<string, unknown>;
-  let raw: unknown[] = [];
-  if (Array.isArray(conv.messages)) raw = conv.messages;
-  else if (Array.isArray(conv.assistant_messages)) {
-    // 离线抓下来的对话 JSON：已经是 AI 回答，直接按 { id, text } 读。
-    return (conv.assistant_messages as Record<string, unknown>[])
-      .map((m) => ({
-        id: String(m?.id ?? ''),
-        role: 'assistant',
-        contentType: 'text',
-        text: typeof m?.text === 'string' ? m.text : '',
-      }))
-      .filter((m) => m.text.trim());
-  } else if (conv.mapping && typeof conv.mapping === 'object') {
+/**
+ * 抽取对话主线里的原始消息列表（时间正序）。
+ * 优先 `messages`，其次 `assistant_messages`，最后从 `mapping` 的 `current_node` 沿 `parent` 回溯。
+ */
+function extractMainline(conv: Record<string, unknown>): unknown[] {
+  if (Array.isArray(conv.messages)) return conv.messages;
+  if (Array.isArray(conv.assistant_messages)) return conv.assistant_messages;
+  if (conv.mapping && typeof conv.mapping === 'object') {
     const mapping = conv.mapping as Record<string, { parent?: string | null; message?: unknown } | undefined>;
     const currentNode = typeof conv.current_node === 'string' ? conv.current_node : '';
     if (currentNode && mapping[currentNode]) {
@@ -1652,29 +1644,75 @@ export function selectAssistantMessages(conversation: unknown): ChatgptMessage[]
         if (node.message) chain.push(node.message);
         cur = node.parent;
       }
-      raw = chain.reverse();
-    } else {
-      raw = Object.values(mapping)
-        .map((v) => v?.message)
-        .filter(Boolean);
+      return chain.reverse();
     }
+    return Object.values(mapping)
+      .map((v) => v?.message)
+      .filter(Boolean);
+  }
+  return [];
+}
+
+/** 把原始消息规范化成 { id, role, contentType, text }；不支持的消息返回 null。 */
+function normalizeMessage(item: unknown): ChatgptMessage | null {
+  const m = item as Record<string, unknown>;
+  const author = (m.author ?? {}) as Record<string, unknown>;
+  const content = (m.content ?? {}) as Record<string, unknown>;
+  const metadata = (m.metadata ?? {}) as Record<string, unknown>;
+  if (metadata.is_visually_hidden_from_conversation === true) return null;
+  // 离线抓下来的 assistant_messages 条目只有 { id, text }，按 AI 回答处理。
+  const isBare = typeof m.text === 'string' && content.content_type === undefined;
+  const role = String(author.role ?? (isBare ? 'assistant' : ''));
+  const contentType = String(content.content_type ?? (isBare ? 'text' : ''));
+  const parts = Array.isArray(content.parts) ? content.parts.filter((p): p is string => typeof p === 'string') : [];
+  const text = parts.length > 0 ? parts.join('') : typeof m.text === 'string' ? m.text : '';
+  if (role !== 'assistant' && role !== 'user') return null;
+  if (contentType !== 'text') return null;
+  if (!text.trim()) return null;
+  return { id: String(m.id ?? ''), role, contentType, text };
+}
+
+/** 从对话 JSON 里挑出要导入的 AI 正文回答：每条一张卡，不查重（重复由用户自己删）。 */
+export function selectAssistantMessages(conversation: unknown): ChatgptMessage[] {
+  const conv = conversation as Record<string, unknown>;
+  if (!Array.isArray(conv.messages) && Array.isArray(conv.assistant_messages)) {
+    // 离线抓下来的对话 JSON：已经是 AI 回答，直接按 { id, text } 读。
+    return (conv.assistant_messages as Record<string, unknown>[])
+      .map((m) => ({
+        id: String(m?.id ?? ''),
+        role: 'assistant',
+        contentType: 'text',
+        text: typeof m?.text === 'string' ? m.text : '',
+      }))
+      .filter((m) => m.text.trim());
   }
   const out: ChatgptMessage[] = [];
-  for (const item of raw) {
-    const m = item as Record<string, unknown>;
-    const author = (m.author ?? {}) as Record<string, unknown>;
-    const content = (m.content ?? {}) as Record<string, unknown>;
-    const role = String(author.role ?? '');
-    const contentType = String(content.content_type ?? '');
-    const parts = Array.isArray(content.parts) ? content.parts.filter((p): p is string => typeof p === 'string') : [];
-    const text = parts.join('');
-    const metadata = (m.metadata ?? {}) as Record<string, unknown>;
-    if (metadata.is_visually_hidden_from_conversation === true) continue;
-    if (role === 'assistant' && contentType === 'text' && text.trim()) {
-      out.push({ id: String(m.id ?? ''), role, contentType, text });
-    }
+  for (const item of extractMainline(conv)) {
+    const m = normalizeMessage(item);
+    if (m && m.role === 'assistant') out.push(m);
   }
   return out;
+}
+
+/**
+ * 按 `messageIds` 从对话主线挑消息（用户与 AI 回答都支持）；不传时等同于 `selectAssistantMessages`。
+ * 结果保持会话原本的时间顺序，不按 `messageIds` 参数顺序。
+ */
+export function selectConversationMessages(conversation: unknown, messageIds?: string[]): ChatgptMessage[] {
+  if (messageIds === undefined) return selectAssistantMessages(conversation);
+  const conv = conversation as Record<string, unknown>;
+  const wanted = new Set(messageIds);
+  const out: ChatgptMessage[] = [];
+  for (const item of extractMainline(conv)) {
+    const m = normalizeMessage(item);
+    if (m && wanted.has(m.id)) out.push(m);
+  }
+  return out;
+}
+
+/** 用户消息原文作为卡片正面：规范化换行、去掉首尾空白，不走 DIL 解析。 */
+export function renderUserMessageMarkdown(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
 }
 
 /** 网页里采集到的图示截图（由用户脚本上传）。 */
