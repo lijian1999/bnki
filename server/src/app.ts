@@ -87,7 +87,8 @@ export async function buildApp(opts: AppOptions): Promise<{ app: FastifyInstance
   await registerSearch(app, ctx);
 
   if (opts.webDir && fs.existsSync(opts.webDir)) {
-    await app.register(fastifyStatic, { root: path.resolve(opts.webDir), prefix: '/', wildcard: false });
+    // wildcard: true 让重建后新增的带哈希资源无需重启服务即可访问；未命中文件的 GET 仍走下面的 SPA 兜底
+    await app.register(fastifyStatic, { root: path.resolve(opts.webDir), prefix: '/', wildcard: true });
     app.setNotFoundHandler((req, reply) => {
       if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/media/')) {
         return reply.sendFile('index.html');
