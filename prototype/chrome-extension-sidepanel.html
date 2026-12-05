@@ -1,0 +1,2012 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>bnki Chrome 插件（侧边栏）交互原型</title>
+  <style>
+    :root {
+      --bg: #f4f4f6;
+      --panel: #ffffff;
+      --panel-2: #f8f8fa;
+      --panel-hover: #f1f2f5;
+      --text: #1d1d1f;
+      --text-2: #6e6e73;
+      --text-3: #9a9aa0;
+      --line: #e7e7ea;
+      --line-2: #d6d6dc;
+      --primary: #1d1d1f;
+      --primary-text: #ffffff;
+      --accent: #3b82f6;
+      --accent-soft: #e8f0fe;
+      --accent-text: #1d4ed8;
+      --green: #22a06b;
+      --green-soft: #e8f7ee;
+      --green-text: #157a4f;
+      --orange: #d97706;
+      --orange-soft: #fef3c7;
+      --red: #e5484d;
+      --red-soft: #fdecec;
+      --chat-bg: #ffffff;
+      --chat-user-bg: #f4f4f4;
+      --chat-code-bg: #f6f7f9;
+      --chrome-bar: #dee1e6;
+      --chrome-tab: #ffffff;
+      --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 14px rgba(0,0,0,.06);
+      --shadow-pop: 0 10px 30px rgba(0,0,0,.14);
+      --radius: 10px;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", system-ui, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #161618;
+      --panel: #1f1f22;
+      --panel-2: #27272b;
+      --panel-hover: #2e2e34;
+      --text: #ececf0;
+      --text-2: #a1a1a8;
+      --text-3: #6e6e75;
+      --line: #323238;
+      --line-2: #44444d;
+      --primary: #ececf0;
+      --primary-text: #161618;
+      --accent: #60a5fa;
+      --accent-soft: rgba(59,130,246,.18);
+      --accent-text: #93c5fd;
+      --green: #34d399;
+      --green-soft: rgba(34,160,107,.16);
+      --green-text: #6ee7b7;
+      --orange: #fbbf24;
+      --orange-soft: rgba(217,119,6,.18);
+      --red: #f87171;
+      --red-soft: rgba(229,72,77,.18);
+      --chat-bg: #212121;
+      --chat-user-bg: #2f2f2f;
+      --chat-code-bg: #171717;
+      --chrome-bar: #202124;
+      --chrome-tab: #323639;
+      --shadow: 0 1px 2px rgba(0,0,0,.35);
+      --shadow-pop: 0 12px 32px rgba(0,0,0,.55);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font);
+      color: var(--text);
+      background: var(--bg);
+      font-size: 13px;
+      line-height: 1.5;
+      overflow: hidden;
+    }
+
+    /* 顶部原型演示切换条 */
+    .proto-bar {
+      height: 44px;
+      background: #141418;
+      color: #e4e4e7;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 12px;
+      font-size: 12px;
+      border-bottom: 1px solid #27272a;
+      user-select: none;
+    }
+    .proto-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .proto-badge {
+      background: #3b82f6;
+      color: #fff;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .proto-hint {
+      color: #a1a1aa;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .proto-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      background: #27272a;
+      color: #d4d4d8;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all .15s;
+    }
+    .proto-btn:hover { background: #3f3f46; color: #fff; }
+    .proto-btn.active {
+      background: #fff;
+      color: #141418;
+      border-color: #fff;
+      font-weight: 600;
+    }
+
+    /* 模拟 Chrome 浏览器外壳 */
+    .browser-shell {
+      height: calc(100vh - 44px);
+      display: flex;
+      flex-direction: column;
+      background: var(--chrome-bar);
+    }
+    .chrome-toolbar {
+      height: 40px;
+      background: var(--chrome-bar);
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      gap: 10px;
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+    .traffic-lights {
+      display: flex;
+      gap: 6px;
+      margin-right: 4px;
+    }
+    .dot { width: 11px; height: 11px; border-radius: 50%; }
+    .dot.r { background: #ff5f56; }
+    .dot.y { background: #ffbd2e; }
+    .dot.g { background: #27c93f; }
+    .omnibox {
+      flex: 1;
+      max-width: 680px;
+      height: 28px;
+      background: var(--chrome-tab);
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      gap: 6px;
+      color: var(--text-2);
+      font-size: 12px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .omnibox .lock { opacity: .6; }
+    .chrome-ext-group {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ext-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: var(--chrome-tab);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0,0,0,.08);
+    }
+    .ext-icon-btn.open {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .bnki-logo-mini {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      background: var(--primary);
+      color: var(--primary-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 11px;
+    }
+
+    /* 主工作区：左 ChatGPT + 右 Chrome 原生侧边栏 */
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* 左侧：模拟 ChatGPT 页面 */
+    .chatgpt-pane {
+      flex: 1;
+      min-width: 0;
+      background: var(--chat-bg);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .chatgpt-header {
+      height: 48px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .chatgpt-title {
+      font-weight: 600;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .study-pill {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .chatgpt-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 28px 60px;
+      scroll-behavior: smooth;
+    }
+    .chat-inner {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .chat-msg {
+      padding: 12px 14px;
+      border-radius: 12px;
+      transition: background .2s, box-shadow .2s;
+      position: relative;
+      border: 1px solid transparent;
+    }
+    .chat-msg.user {
+      background: var(--chat-user-bg);
+      align-self: flex-end;
+      max-width: 82%;
+      border-radius: 16px 16px 4px 16px;
+    }
+    .chat-msg.assistant {
+      background: transparent;
+      max-width: 100%;
+    }
+    .chat-msg.flash {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .chat-msg-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: var(--text-3);
+    }
+    .chat-msg-num {
+      font-family: var(--mono);
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .chat-msg-text {
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+    .chat-code {
+      margin-top: 8px;
+      background: var(--chat-code-bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+      color: var(--text);
+    }
+    /* 模拟 ChatGPT 学习模式里的交互组件 */
+    .dil-widget-demo {
+      margin-top: 10px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: var(--panel-2);
+    }
+    .dil-widget-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .dil-tag {
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .dil-steps {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .dil-step-btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line-2);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .dil-step-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    .dil-step-desc {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-2);
+      padding: 8px 10px;
+      background: var(--panel);
+      border-radius: 8px;
+      border: 1px solid var(--line);
+    }
+
+    /* 场景分割线：新补充的提问 */
+    .session-divider {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 6px 0;
+      color: var(--accent-text);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .session-divider::before,
+    .session-divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--accent);
+      opacity: .35;
+    }
+
+    /* 右侧：Chrome 原生 Side Panel 侧边栏 */
+    .sidepanel-resizer {
+      width: 5px;
+      flex-shrink: 0;
+      cursor: col-resize;
+      background: transparent;
+      position: relative;
+      z-index: 20;
+      margin-left: -2px;
+      margin-right: -3px;
+      transition: background .15s;
+    }
+    .sidepanel-resizer:hover,
+    .sidepanel-resizer.dragging {
+      background: var(--accent);
+      opacity: .55;
+    }
+    .sidepanel-resizer.hidden { display: none; }
+    .resize-tip {
+      position: fixed;
+      top: 96px;
+      right: 16px;
+      background: #141418;
+      color: #fff;
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 3px 8px;
+      border-radius: 6px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .15s;
+      z-index: 60;
+    }
+    .resize-tip.show { opacity: .9; }
+
+    .sidepanel {
+      width: 400px;
+      min-width: 300px;
+      max-width: 720px;
+      flex-shrink: 0;
+      background: var(--panel);
+      border-left: 1px solid var(--line-2);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      box-shadow: -4px 0 20px rgba(0,0,0,.04);
+      position: relative;
+    }
+    .sidepanel.hidden { display: none; }
+
+    /* 插件顶部条 */
+    .sp-header {
+      height: 48px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .sp-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .sp-conn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green-text);
+    }
+    .sp-conn.offline {
+      background: var(--red-soft);
+      color: var(--red);
+    }
+    .sp-conn-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .icon-btn:hover { background: var(--panel-hover); color: var(--text); }
+
+    /* 离线状态卡片 */
+    .offline-box {
+      padding: 24px 18px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      margin: 24px 14px;
+      border: 1px dashed var(--line-2);
+      border-radius: var(--radius);
+      background: var(--panel-2);
+    }
+    .offline-title { font-weight: 600; font-size: 14px; }
+    .offline-desc { color: var(--text-2); font-size: 12px; max-width: 280px; }
+
+    /* 目标位置选择区：卡片集 + 目录 */
+    .dest-section {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel-2);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .dest-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dest-label {
+      width: 44px;
+      font-size: 12px;
+      color: var(--text-2);
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+    .picker-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+    }
+    .picker-trigger {
+      width: 100%;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line-2);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color .15s;
+    }
+    .picker-trigger:hover { border-color: var(--accent); }
+    .picker-trigger .val {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .picker-trigger .val-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .picker-trigger .caret {
+      color: var(--text-3);
+      font-size: 10px;
+      flex-shrink: 0;
+    }
+
+    /* 下拉浮层 */
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      background: var(--panel);
+      border: 1px solid var(--line-2);
+      border-radius: 10px;
+      box-shadow: var(--shadow-pop);
+      z-index: 40;
+      overflow: hidden;
+      display: none;
+    }
+    .dropdown-menu.open { display: block; }
+    .dd-search {
+      padding: 8px;
+      border-bottom: 1px solid var(--line);
+    }
+    .dd-search input {
+      width: 100%;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .dd-search input:focus { border-color: var(--accent); }
+    .dd-list {
+      max-height: 210px;
+      overflow-y: auto;
+      padding: 4px;
+    }
+    .dd-group {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-3);
+      padding: 6px 8px 3px;
+      text-transform: uppercase;
+      letter-spacing: .02em;
+    }
+    .dd-item {
+      padding: 6px 8px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 12.5px;
+    }
+    .dd-item:hover { background: var(--panel-hover); }
+    .dd-item.selected {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    .dd-item-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .dd-item-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dd-meta {
+      font-size: 11px;
+      color: var(--text-3);
+      flex-shrink: 0;
+    }
+    .dd-footer {
+      border-top: 1px solid var(--line);
+      padding: 6px;
+      background: var(--panel-2);
+    }
+    .dd-create-btn {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px dashed var(--line-2);
+      background: transparent;
+      color: var(--accent-text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+    }
+    .dd-create-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+    .new-sec-form {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 2px;
+    }
+    .new-sec-row {
+      display: flex;
+      gap: 6px;
+    }
+    .new-sec-form input, .new-sec-form select {
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--line-2);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 12px;
+      padding: 0 7px;
+      outline: none;
+    }
+    .new-sec-form input { flex: 1; }
+    .new-sec-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .mini-btn {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--line-2);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .mini-btn.primary {
+      background: var(--primary);
+      color: var(--primary-text);
+      border-color: var(--primary);
+    }
+
+    .sync-hint {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-2);
+      padding-top: 2px;
+    }
+    .sync-hint .badge-new {
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    /* 搜索与快捷筛选工具条 */
+    .filter-bar {
+      padding: 10px 14px 8px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .search-box {
+      position: relative;
+    }
+    .search-box input {
+      width: 100%;
+      height: 30px;
+      padding: 0 28px 0 30px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); background: var(--panel); }
+    .search-icon {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-3);
+      font-size: 12px;
+      pointer-events: none;
+    }
+    .search-clear {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: none;
+      background: transparent;
+      color: var(--text-3);
+      cursor: pointer;
+      font-size: 13px;
+      display: none;
+    }
+    .search-clear.show { display: block; }
+
+    .quick-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .chip-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line-2);
+      background: var(--panel);
+      color: var(--text-2);
+      font-size: 11.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all .12s;
+    }
+    .chip:hover { border-color: var(--text-2); color: var(--text); }
+    .chip.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    .chip.range-on {
+      background: var(--orange-soft);
+      border-color: var(--orange);
+      color: var(--orange);
+      font-weight: 600;
+    }
+    .toggle-hide {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--text-2);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .range-banner {
+      display: none;
+      padding: 6px 14px;
+      background: var(--orange-soft);
+      color: var(--orange);
+      font-size: 11.5px;
+      border-bottom: 1px solid var(--line);
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .range-banner.show { display: flex; }
+
+    /* 消息列表 */
+    .msg-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 8px 16px;
+      min-height: 0;
+    }
+    .msg-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 8px 8px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background .12s, border-color .12s;
+      margin-bottom: 3px;
+    }
+    .msg-item:hover { background: var(--panel-hover); }
+    .msg-item.checked {
+      background: var(--accent-soft);
+      border-color: rgba(59,130,246,.28);
+    }
+    .msg-item.saved:not(.checked) {
+      opacity: .72;
+    }
+    .msg-item.range-anchor {
+      border-color: var(--orange);
+      box-shadow: 0 0 0 2px var(--orange-soft);
+    }
+    .msg-cb {
+      margin-top: 2px;
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .msg-body {
+      flex: 1;
+      min-width: 0;
+    }
+    .msg-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+      flex-wrap: wrap;
+    }
+    .msg-idx {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-2);
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      padding: 0 5px;
+      line-height: 17px;
+    }
+    .role-badge {
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .role-badge.user { color: var(--text-2); }
+    .role-badge.assistant { color: var(--text); }
+    .msg-time {
+      font-size: 11px;
+      color: var(--text-3);
+    }
+    .status-pill {
+      margin-left: auto;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
+    .status-pill.saved {
+      background: var(--green-soft);
+      color: var(--green-text);
+    }
+    .status-pill.unsaved {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .msg-snippet {
+      font-size: 12px;
+      color: var(--text-2);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.45;
+    }
+    .msg-tags {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: 4px;
+    }
+    .mini-tag {
+      font-size: 10.5px;
+      padding: 0 6px;
+      line-height: 17px;
+      border-radius: 4px;
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      color: var(--text-2);
+    }
+    .mini-tag.widget {
+      border-color: rgba(59,130,246,.3);
+      color: var(--accent-text);
+      background: var(--accent-soft);
+    }
+    .list-divider {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 6px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-text);
+    }
+    .list-divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--line);
+    }
+
+    /* 底部操作栏 */
+    .sp-footer {
+      border-top: 1px solid var(--line);
+      padding: 10px 14px 12px;
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .progress-box {
+      display: none;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .progress-box.show { display: block; }
+    .progress-bar-track {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--line);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width .25s ease;
+    }
+    .result-banner {
+      display: none;
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: var(--green-soft);
+      color: var(--green-text);
+      font-size: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .result-banner.show { display: flex; }
+    .result-link {
+      color: var(--green-text);
+      font-weight: 600;
+      text-decoration: underline;
+      cursor: pointer;
+      white-space: nowrap;
+      border: none;
+      background: transparent;
+      font-size: 12px;
+    }
+
+    .footer-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .sel-summary {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .sel-main {
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .sel-sub {
+      font-size: 11px;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .save-btn {
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 9px;
+      border: none;
+      background: var(--primary);
+      color: var(--primary-text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      transition: opacity .15s, transform .08s;
+    }
+    .save-btn:hover:not(:disabled) { opacity: .88; }
+    .save-btn:active:not(:disabled) { transform: scale(.98); }
+    .save-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--text-3);
+      font-size: 12.5px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部原型场景切换栏 -->
+  <div class="proto-bar">
+    <div class="proto-left">
+      <span class="proto-badge">交互原型</span>
+      <span class="proto-hint">Chrome 扩展 Side Panel 形态：左侧是 ChatGPT 真实网页，右侧是 bnki 插件侧边栏（支持点选定位、选目录、连选、增量保存）</span>
+    </div>
+    <div class="proto-controls">
+      <button class="proto-btn active" data-scene="incremental" onclick="switchScene('incremental')">场景 1：增量更新（核心）</button>
+      <button class="proto-btn" data-scene="initial" onclick="switchScene('initial')">场景 2：首次全量保存</button>
+      <button class="proto-btn" data-scene="offline" onclick="switchScene('offline')">场景 3：未连接 bnki</button>
+      <button class="proto-btn" id="themeBtn" onclick="toggleTheme()">🌙 深色</button>
+    </div>
+  </div>
+
+  <!-- 模拟 Chrome 浏览器 -->
+  <div class="browser-shell">
+    <div class="chrome-toolbar">
+      <div class="traffic-lights">
+        <span class="dot r"></span>
+        <span class="dot y"></span>
+        <span class="dot g"></span>
+      </div>
+      <div class="omnibox">
+        <span class="lock">🔒</span>
+        <span>chatgpt.com/g/g-p-6a6ec512…-xue-xi-mo-shi/c/6b127529-581c-83ea-b894-4e0b5973b4ee</span>
+      </div>
+      <div class="chrome-ext-group">
+        <button class="ext-icon-btn open" id="toggleSidepanelBtn" onclick="toggleSidePanel()" title="打开 / 收起 bnki 侧边栏">
+          <span class="bnki-logo-mini">b</span>
+          <span>bnki 侧边栏</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <!-- 左侧：模拟 ChatGPT 页面（带真实交互组件） -->
+      <main class="chatgpt-pane">
+        <div class="chatgpt-header">
+          <div class="chatgpt-title">
+            <span>学习 Python 命令行工具</span>
+            <span class="study-pill">学习模式</span>
+          </div>
+          <span style="font-size:11.5px;color:var(--text-3)">点击右侧列表条目，左侧会自动滚到对应消息</span>
+        </div>
+        <div class="chatgpt-scroll" id="chatScroll">
+          <div class="chat-inner" id="chatInner"></div>
+        </div>
+      </main>
+
+      <!-- 拖拽调整侧边栏宽度手柄（模拟 Chrome 原生 Side Panel 左边缘拖动） -->
+      <div class="sidepanel-resizer" id="sidepanelResizer" title="左右拖动调整侧边栏宽度（双击恢复默认）"></div>
+      <div class="resize-tip" id="resizeTip">400px</div>
+
+      <!-- 右侧：bnki Chrome 插件侧边栏 -->
+      <aside class="sidepanel" id="sidepanel">
+        <div class="sp-header">
+          <div class="sp-brand">
+            <span class="bnki-logo-mini" style="width:20px;height:20px;font-size:13px;border-radius:6px;">b</span>
+            <span>保存到 bnki</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="sp-conn" id="connBadge"><span class="sp-conn-dot"></span>已连接</span>
+            <button class="icon-btn" title="重新读取会话与目录" onclick="refreshSession()">↻</button>
+          </div>
+        </div>
+
+        <!-- 离线视图 -->
+        <div id="offlineView" style="display:none;">
+          <div class="offline-box">
+            <div style="font-size:24px;">🔌</div>
+            <div class="offline-title">连不上本地 bnki 服务</div>
+            <div class="offline-desc">请先启动 bnki（默认端口 <code>localhost:18420</code>），然后点击重试。</div>
+            <button class="save-btn" style="height:32px;font-size:12.5px;margin-top:4px;" onclick="switchScene('incremental')">重试连接</button>
+          </div>
+        </div>
+
+        <!-- 在线主视图 -->
+        <div id="onlineView" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+          <!-- 目标位置：卡片集 + 目录 -->
+          <div class="dest-section">
+            <div class="dest-row">
+              <span class="dest-label">卡片集</span>
+              <div class="picker-wrap" id="deckPickerWrap">
+                <button class="picker-trigger" onclick="toggleDropdown('deck')">
+                  <span class="val"><span class="val-text" id="deckValText">选择卡片集…</span></span>
+                  <span class="caret">▼</span>
+                </button>
+                <div class="dropdown-menu" id="deckDropdown">
+                  <div class="dd-search">
+                    <input type="text" id="deckSearch" placeholder="搜索卡片集…" oninput="renderDeckDropdown()" />
+                  </div>
+                  <div class="dd-list" id="deckList"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dest-row">
+              <span class="dest-label">目　录</span>
+              <div class="picker-wrap" id="sectionPickerWrap">
+                <button class="picker-trigger" onclick="toggleDropdown('section')">
+                  <span class="val"><span class="val-text" id="sectionValText">选择插入目录…</span></span>
+                  <span class="caret">▼</span>
+                </button>
+                <div class="dropdown-menu" id="sectionDropdown">
+                  <div class="dd-search">
+                    <input type="text" id="sectionSearch" placeholder="搜索目录…" oninput="renderSectionDropdown()" />
+                  </div>
+                  <div class="dd-list" id="sectionList"></div>
+                  <div class="dd-footer" id="sectionFooter"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="sync-hint" id="syncHint"></div>
+          </div>
+
+          <!-- 搜索 & 快捷勾选条 -->
+          <div class="filter-bar">
+            <div class="search-box">
+              <span class="search-icon">🔍</span>
+              <input type="text" id="msgSearch" placeholder="搜索会话消息内容…" oninput="onSearchInput()" />
+              <button class="search-clear" id="searchClear" onclick="clearSearch()">×</button>
+            </div>
+            <div class="quick-row">
+              <div class="chip-group">
+                <button class="chip" id="btnSelectUnsaved" onclick="selectUnsaved()">只选新增</button>
+                <button class="chip" id="btnSelectAll" onclick="toggleSelectAll()">全选</button>
+                <button class="chip" id="btnSelectAI" onclick="selectOnlyAI()" title="快捷勾选所有未保存的 AI 回答（也可手动改）">仅 AI</button>
+                <button class="chip" id="btnRangeMode" onclick="toggleRangeMode()" title="点首条再点尾条，自动选中区间（也支持 Shift+点击）">连选</button>
+              </div>
+              <label class="toggle-hide" id="hideSavedWrap">
+                <input type="checkbox" id="hideSavedCb" onchange="renderMsgList()" />
+                <span>隐藏已保存</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="range-banner" id="rangeBanner">
+            <span id="rangeBannerText">连选模式：点击起点消息，再点击终点消息即可选中整段</span>
+            <button class="mini-btn" onclick="toggleRangeMode()">退出</button>
+          </div>
+
+          <!-- 消息列表 -->
+          <div class="msg-list" id="msgList"></div>
+
+          <!-- 底部操作条 -->
+          <div class="sp-footer">
+            <div class="progress-box" id="progressBox">
+              <div id="progressText">正在准备…</div>
+              <div class="progress-bar-track"><div class="progress-bar-fill" id="progressFill"></div></div>
+            </div>
+            <div class="result-banner" id="resultBanner">
+              <span id="resultText"></span>
+              <button class="result-link" onclick="alert('正式插件中将直接打开 http://localhost:18420/deck/' + state.deckId)">打开卡片集 ↗</button>
+            </div>
+            <div class="footer-row">
+              <div class="sel-summary">
+                <span class="sel-main" id="selMain">已选 0 / 12</span>
+                <span class="sel-sub" id="selSub">请选择要保存的消息</span>
+              </div>
+              <button class="save-btn" id="saveBtn" onclick="runSave()">保存到 bnki</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+<script>
+  // ===== 模拟 bnki 卡片集与目录树数据 =====
+  const DECKS = [
+    {
+      id: 'deck-python-cli',
+      folder: '编程语言',
+      title: 'Python 工程与命令行',
+      cardCount: 42,
+      lastSyncedAt: '今日 16:40',
+      lastSectionId: 'sec-2-1',
+      sections: [
+        { id: 'sec-1', level: 1, title: '第 1 章 文件读写与上下文管理', count: 14 },
+        { id: 'sec-1-1', level: 2, title: '1.1 with 语句与异常处理', count: 8 },
+        { id: 'sec-1-2', level: 2, title: '1.2 JSON 序列化与字节流', count: 6 },
+        { id: 'sec-2', level: 1, title: '第 2 章 命令行工具（argparse）', count: 28 },
+        { id: 'sec-2-1', level: 2, title: '2.1 参数签名与位置/可选参数', count: 16 },
+        { id: 'sec-2-2', level: 2, title: '2.2 退出码与 stderr 约定', count: 12 },
+      ],
+    },
+    {
+      id: 'deck-ros2',
+      folder: '机器人与系统',
+      title: 'ROS 2 与 TF 坐标变换',
+      cardCount: 68,
+      lastSyncedAt: null,
+      lastSectionId: null,
+      sections: [
+        { id: 'sec-r1', level: 1, title: 'Topic / Service / Action', count: 24 },
+        { id: 'sec-r2', level: 1, title: 'TF2 坐标树与静态广播', count: 44 },
+      ],
+    },
+    {
+      id: 'deck-docker',
+      folder: '开发工具',
+      title: 'Docker 容器与镜像原理',
+      cardCount: 31,
+      lastSyncedAt: null,
+      lastSectionId: null,
+      sections: [
+        { id: 'sec-d1', level: 1, title: '镜像分层与 OverlayFS', count: 19 },
+        { id: 'sec-d2', level: 1, title: '网络模式与端口映射', count: 12 },
+      ],
+    },
+  ];
+
+  // ===== 模拟 ChatGPT 学习模式会话消息 =====
+  const MESSAGES = [
+    {
+      id: 'm1', index: 1, role: 'user', time: '16:09',
+      text: '@学习 我是计算机专业硕士，Java 熟悉，想系统补一下 Python 命令行工具开发。',
+    },
+    {
+      id: 'm2', index: 2, role: 'assistant', time: '16:09', hasWidget: true, widgetTitle: '学习路线图（3 阶段）',
+      text: '你的 Python 基础已经足够。我们把命令行工具拆成三个模块：文件安全读写（with）、参数解析（argparse）、标准流与退出码。先从最容易踩坑的文件句柄生命周期开始。',
+    },
+    {
+      id: 'm3', index: 3, role: 'user', time: '16:17',
+      text: '选 B，不过我把 Java 的 try-with-resources 忘得差不多了，能直接讲 with 的执行过程吗？',
+    },
+    {
+      id: 'm4', index: 4, role: 'assistant', time: '16:18', hasWidget: true, widgetTitle: 'with 上下文管理器交互步骤图',
+      text: '正确。异常会打断正常执行流程，导致 f.close() 没有机会运行。Python 的 with 会在进入时调用 __enter__，无论代码块是否抛异常，退出时都会保证调用 __exit__。',
+      interactiveDemo: {
+        title: '交互组件：with 语句生命周期（点步骤体验）',
+        steps: [
+          { label: '1. __enter__()', desc: '打开文件并返回文件对象绑定给 f，开始执行缩进块里的业务逻辑。' },
+          { label: '2. 代码块抛出异常', desc: '假设第 2 行解析 JSON 时抛出 ValueError，后续代码被跳过。' },
+          { label: '3. __exit__() 自动兜底', desc: 'Python 保证立即执行 __exit__ 关闭文件描述符，避免句柄泄漏，然后再把异常向上传播。' },
+        ],
+      },
+    },
+    {
+      id: 'm5', index: 5, role: 'user', time: '16:31',
+      text: 'B。序列化和反序列化这里我有点晕，bytes 和 str 的边界到底在哪？',
+    },
+    {
+      id: 'm6', index: 6, role: 'assistant', time: '16:31', hasCode: true,
+      text: '关键直觉：程序内存里处理文本用 str，落盘或走网络必须编码成字节流 bytes。json.dumps() 得到的是 str，写文本文件直接写入；写二进制流则需要 .encode("utf-8")。',
+      code: 'payload = {"ok": True, "count": 3}\ntext = json.dumps(payload, ensure_ascii=False)\nraw_bytes = text.encode("utf-8")',
+    },
+    {
+      id: 'm7', index: 7, role: 'user', time: '16:55',
+      text: '那 argparse 里 add_argument("-o", "--output", default="report.json") 为什么前面带 -- 就能变成可选参数？',
+    },
+    {
+      id: 'm8', index: 8, role: 'assistant', time: '16:55', hasCode: true, hasWidget: true, widgetTitle: '位置参数 vs 可选参数对照表',
+      text: '这不是 Python 语法魔法，而是 argparse 内部解析器的约定：只要参数名以 "-" 或 "--" 开头，就归为可选选项（option），否则归为必填的位置参数（positional）。',
+      code: 'def add_argument(self, *args, **kwargs):\n    ...\n\nparser.add_argument("-o", "--output", default="report.json")',
+    },
+    // ---- 下面是后来练习时补充提问的新增消息（增量更新的核心目标）----
+    {
+      id: 'm9', index: 9, role: 'user', time: '22:00', isFollowUp: true,
+      text: '【练习追问】我在习题里写 FileNotFoundError 捕获，报错信息打印到 stderr 之后，退出码会自动变成非零吗？',
+    },
+    {
+      id: 'm10', index: 10, role: 'assistant', time: '22:01', isFollowUp: true, hasCode: true, hasWidget: true, widgetTitle: 'stdout / stderr / exit code 三通道图示',
+      text: '不会！标准输出（stdout）、标准错误（stderr）和进程退出码（exit code）是三个完全独立的机制。向 stderr 打印错误信息并不会自动改变退出码，必须显式 return 2 并交给 sys.exit()。',
+      code: 'except FileNotFoundError as e:\n    print(e, file=sys.stderr)\n    return 2\n\nif __name__ == "__main__":\n    sys.exit(main())',
+    },
+    {
+      id: 'm11', index: 11, role: 'user', time: '22:08', isFollowUp: true,
+      text: '【练习追问】那退出码 1 和 2 在 CLI 工具里一般怎么区分约定？',
+    },
+    {
+      id: 'm12', index: 12, role: 'assistant', time: '22:09', isFollowUp: true,
+      text: '常见工程约定（非强制）：0 表示正常成功；1 表示程序正常运行完成但业务检查未通过（例如质检/lint 失败）；2 表示运行本身失败（例如参数错误、输入文件不存在）。',
+    },
+  ];
+
+  // ===== 状态 =====
+  const state = {
+    scene: 'incremental', // 'incremental' | 'initial' | 'offline'
+    deckId: 'deck-python-cli',
+    sectionId: 'sec-2-2', // null 表示卡片集末尾
+    savedIds: new Set(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']),
+    selectedIds: new Set(['m9', 'm10', 'm11', 'm12']),
+    rangeMode: false,
+    rangeAnchorId: null,
+    lastClickedId: null,
+    creatingSection: false,
+    openMenu: null, // 'deck' | 'section' | null
+    saving: false,
+    widgetStep: 0,
+  };
+
+  function currentDeck() {
+    return DECKS.find(d => d.id === state.deckId) || DECKS[0];
+  }
+
+  // ===== 场景切换 =====
+  function switchScene(scene) {
+    state.scene = scene;
+    state.rangeMode = false;
+    state.rangeAnchorId = null;
+    state.creatingSection = false;
+    state.openMenu = null;
+    document.getElementById('resultBanner').classList.remove('show');
+    document.getElementById('progressBox').classList.remove('show');
+
+    document.querySelectorAll('.proto-btn[data-scene]').forEach(b => {
+      b.classList.toggle('active', b.dataset.scene === scene);
+    });
+
+    if (scene === 'incremental') {
+      state.deckId = 'deck-python-cli';
+      state.sectionId = 'sec-2-2';
+      state.savedIds = new Set(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
+      state.selectedIds = new Set(['m9', 'm10', 'm11', 'm12']);
+      document.getElementById('hideSavedCb').checked = false;
+    } else if (scene === 'initial') {
+      state.deckId = 'deck-python-cli';
+      state.sectionId = 'sec-2';
+      state.savedIds = new Set();
+      state.selectedIds = new Set(MESSAGES.map(m => m.id));
+      document.getElementById('hideSavedCb').checked = false;
+    }
+
+    renderAll();
+    if (scene === 'incremental') {
+      // 自动滚到新增位置方便体验
+      const el = document.getElementById('chat-m9');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      document.getElementById('chatScroll').scrollTop = 0;
+    }
+  }
+
+  function toggleTheme() {
+    const root = document.documentElement;
+    const isDark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', isDark ? '' : 'dark');
+    document.getElementById('themeBtn').textContent = isDark ? '🌙 深色' : '☀️ 浅色';
+  }
+
+  function toggleSidePanel() {
+    const sp = document.getElementById('sidepanel');
+    const resizer = document.getElementById('sidepanelResizer');
+    const btn = document.getElementById('toggleSidepanelBtn');
+    const hidden = sp.classList.toggle('hidden');
+    resizer.classList.toggle('hidden', hidden);
+    btn.classList.toggle('open', !hidden);
+  }
+
+  // ===== 模拟 Chrome 原生侧边栏左边缘拖拽调宽 =====
+  (function initResizer() {
+    const resizer = document.getElementById('sidepanelResizer');
+    const sp = document.getElementById('sidepanel');
+    const tip = document.getElementById('resizeTip');
+    let dragging = false;
+    let tipTimer = null;
+
+    function showTip(w) {
+      tip.textContent = `侧边栏宽度 ${Math.round(w)}px`;
+      tip.classList.add('show');
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => tip.classList.remove('show'), 900);
+    }
+
+    resizer.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      dragging = true;
+      resizer.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const maxW = Math.min(720, Math.floor(window.innerWidth * 0.65));
+      const newW = Math.max(300, Math.min(maxW, window.innerWidth - e.clientX));
+      sp.style.width = newW + 'px';
+      showTip(newW);
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      resizer.classList.remove('dragging');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    });
+
+    resizer.addEventListener('dblclick', () => {
+      sp.style.width = '400px';
+      showTip(400);
+    });
+  })();
+
+  function refreshSession() {
+    const hint = document.getElementById('syncHint');
+    hint.innerHTML = '<span>↻ 已重新同步当前会话与卡片集目录</span>';
+    setTimeout(renderSyncHint, 1200);
+  }
+
+  // ===== 渲染左侧 ChatGPT 页面 =====
+  function renderChatPane() {
+    const container = document.getElementById('chatInner');
+    let html = '';
+    for (const m of MESSAGES) {
+      if (m.id === 'm9' && state.scene === 'incremental') {
+        html += `<div class="session-divider">以下是练习过程中补充的新提问（未保存到 bnki）</div>`;
+      }
+      html += `
+        <div class="chat-msg ${m.role}" id="chat-${m.id}">
+          <div class="chat-msg-meta">
+            <span class="chat-msg-num">#${m.index}</span>
+            <span>${m.role === 'user' ? '你' : 'ChatGPT'}</span>
+            <span>· ${m.time}</span>
+          </div>
+          <div class="chat-msg-text">${escapeHtml(m.text)}</div>
+          ${m.code ? `<pre class="chat-code">${escapeHtml(m.code)}</pre>` : ''}
+          ${m.interactiveDemo ? renderInteractiveWidget(m.interactiveDemo) : ''}
+          ${m.hasWidget && !m.interactiveDemo ? `
+            <div class="dil-widget-demo">
+              <div class="dil-widget-head">
+                <span>🧩 ${escapeHtml(m.widgetTitle)}</span>
+                <span class="dil-tag">DIL 交互/图示组件（bnki 完整保留）</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-2);">
+                在左侧 ChatGPT 真实网页里可直接操作和预览组件；保存到 bnki 时将同时保存 <code>.widget.json</code> 与真实截图封面。
+              </div>
+            </div>` : ''}
+        </div>`;
+    }
+    container.innerHTML = html;
+  }
+
+  function renderInteractiveWidget(demo) {
+    const step = demo.steps[state.widgetStep] || demo.steps[0];
+    return `
+      <div class="dil-widget-demo">
+        <div class="dil-widget-head">
+          <span>🧩 ${escapeHtml(demo.title)}</span>
+          <span class="dil-tag">可离线交互组件</span>
+        </div>
+        <div class="dil-steps">
+          ${demo.steps.map((s, i) => `
+            <button class="dil-step-btn ${i === state.widgetStep ? 'active' : ''}" onclick="setWidgetStep(${i})">${escapeHtml(s.label)}</button>
+          `).join('')}
+        </div>
+        <div class="dil-step-desc">${escapeHtml(step.desc)}</div>
+      </div>`;
+  }
+
+  function setWidgetStep(i) {
+    state.widgetStep = i;
+    renderChatPane();
+  }
+
+  // ===== 渲染卡片集 & 目录选择器 =====
+  function toggleDropdown(which) {
+    state.openMenu = state.openMenu === which ? null : which;
+    state.creatingSection = false;
+    document.getElementById('deckDropdown').classList.toggle('open', state.openMenu === 'deck');
+    document.getElementById('sectionDropdown').classList.toggle('open', state.openMenu === 'section');
+    if (state.openMenu === 'deck') {
+      document.getElementById('deckSearch').value = '';
+      renderDeckDropdown();
+      setTimeout(() => document.getElementById('deckSearch').focus(), 20);
+    } else if (state.openMenu === 'section') {
+      document.getElementById('sectionSearch').value = '';
+      renderSectionDropdown();
+      setTimeout(() => document.getElementById('sectionSearch').focus(), 20);
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#deckPickerWrap') && !e.target.closest('#sectionPickerWrap')) {
+      state.openMenu = null;
+      document.getElementById('deckDropdown').classList.remove('open');
+      document.getElementById('sectionDropdown').classList.remove('open');
+    }
+  });
+
+  function renderDeckTrigger() {
+    const deck = currentDeck();
+    document.getElementById('deckValText').textContent = `${deck.title}`;
+    const sec = deck.sections.find(s => s.id === state.sectionId);
+    const secLabel = sec ? `${'H' + sec.level} · ${sec.title}` : '卡片集末尾（不放入目录）';
+    document.getElementById('sectionValText').textContent = secLabel;
+  }
+
+  function renderDeckDropdown() {
+    const q = (document.getElementById('deckSearch').value || '').trim().toLowerCase();
+    const groups = new Map();
+    for (const d of DECKS) {
+      if (q && !d.title.toLowerCase().includes(q) && !d.folder.toLowerCase().includes(q)) continue;
+      if (!groups.has(d.folder)) groups.set(d.folder, []);
+      groups.get(d.folder).push(d);
+    }
+    let html = '';
+    for (const [folder, list] of groups.entries()) {
+      html += `<div class="dd-group">${escapeHtml(folder)}</div>`;
+      for (const d of list) {
+        html += `
+          <div class="dd-item ${d.id === state.deckId ? 'selected' : ''}" onclick="selectDeck('${d.id}')">
+            <span class="dd-item-left">
+              <span>📚</span>
+              <span class="dd-item-title">${escapeHtml(d.title)}</span>
+            </span>
+            <span class="dd-meta">${d.cardCount} 张</span>
+          </div>`;
+      }
+    }
+    document.getElementById('deckList').innerHTML = html || '<div class="empty-state" style="padding:16px">没有匹配的卡片集</div>';
+  }
+
+  function selectDeck(deckId) {
+    state.deckId = deckId;
+    const deck = currentDeck();
+    state.sectionId = deck.lastSectionId || (deck.sections[0] ? deck.sections[0].id : null);
+    state.openMenu = null;
+    document.getElementById('deckDropdown').classList.remove('open');
+    renderDeckTrigger();
+    renderSyncHint();
+    renderFooter();
+  }
+
+  function renderSectionDropdown() {
+    const deck = currentDeck();
+    const q = (document.getElementById('sectionSearch').value || '').trim().toLowerCase();
+    let html = '';
+    if (!q || '末尾'.includes(q) || '根目录'.includes(q)) {
+      html += `
+        <div class="dd-item ${state.sectionId === null ? 'selected' : ''}" onclick="selectSection(null)">
+          <span class="dd-item-left">
+            <span>📄</span>
+            <span class="dd-item-title">卡片集末尾（不放入目录）</span>
+          </span>
+        </div>`;
+    }
+    for (const s of deck.sections) {
+      if (q && !s.title.toLowerCase().includes(q)) continue;
+      const indent = (s.level - 1) * 14;
+      const prefix = s.level > 1 ? '└ ' : '';
+      html += `
+        <div class="dd-item ${state.sectionId === s.id ? 'selected' : ''}" onclick="selectSection('${s.id}')" style="padding-left:${8 + indent}px">
+          <span class="dd-item-left">
+            <span style="font-size:10.5px;color:var(--text-3);font-family:var(--mono);">H${s.level}</span>
+            <span class="dd-item-title">${prefix}${escapeHtml(s.title)}</span>
+          </span>
+          <span class="dd-meta">${s.count}</span>
+        </div>`;
+    }
+    document.getElementById('sectionList').innerHTML = html || '<div class="empty-state" style="padding:16px">没有匹配的目录</div>';
+
+    const footer = document.getElementById('sectionFooter');
+    if (!state.creatingSection) {
+      footer.innerHTML = `<button class="dd-create-btn" onclick="openNewSectionForm(event)">＋ 在「${escapeHtml(deck.title)}」中新建目录…</button>`;
+    } else {
+      footer.innerHTML = `
+        <div class="new-sec-form" onclick="event.stopPropagation()">
+          <div class="new-sec-row">
+            <select id="newSecLevel">
+              <option value="1">H1 一级</option>
+              <option value="2" selected>H2 二级</option>
+              <option value="3">H3 三级</option>
+            </select>
+            <input type="text" id="newSecTitle" placeholder="目录名（如：2.3 练习补充）" value="2.3 练习补充提问" />
+          </div>
+          <div class="new-sec-actions">
+            <button class="mini-btn" onclick="cancelNewSection(event)">取消</button>
+            <button class="mini-btn primary" onclick="confirmNewSection(event)">创建并选中</button>
+          </div>
+        </div>`;
+      setTimeout(() => {
+        const inp = document.getElementById('newSecTitle');
+        if (inp) { inp.focus(); inp.select(); }
+      }, 20);
+    }
+  }
+
+  function selectSection(secId) {
+    state.sectionId = secId;
+    state.openMenu = null;
+    document.getElementById('sectionDropdown').classList.remove('open');
+    renderDeckTrigger();
+    renderFooter();
+  }
+
+  function openNewSectionForm(e) {
+    e.stopPropagation();
+    state.creatingSection = true;
+    renderSectionDropdown();
+  }
+
+  function cancelNewSection(e) {
+    e.stopPropagation();
+    state.creatingSection = false;
+    renderSectionDropdown();
+  }
+
+  function confirmNewSection(e) {
+    e.stopPropagation();
+    const title = (document.getElementById('newSecTitle').value || '').trim();
+    const level = Number(document.getElementById('newSecLevel').value) || 2;
+    if (!title) return;
+    const deck = currentDeck();
+    const newId = 'sec-new-' + Date.now();
+    deck.sections.push({ id: newId, level, title, count: 0 });
+    state.sectionId = newId;
+    state.creatingSection = false;
+    state.openMenu = null;
+    document.getElementById('sectionDropdown').classList.remove('open');
+    renderDeckTrigger();
+    renderFooter();
+  }
+
+  function renderSyncHint() {
+    const savedCount = state.savedIds.size;
+    const unsavedCount = MESSAGES.length - savedCount;
+    const el = document.getElementById('syncHint');
+    if (savedCount === 0) {
+      el.innerHTML = `<span>本会话尚未导入过此卡片集</span><span class="badge-new">建议全量保存</span>`;
+    } else if (unsavedCount > 0) {
+      el.innerHTML = `<span>已保存 ${savedCount} 条（上次 ${currentDeck().lastSyncedAt || '今日'}）</span><span class="badge-new">发现 ${unsavedCount} 条新增</span>`;
+    } else {
+      el.innerHTML = `<span style="color:var(--green-text)">✓ 本会话全部 ${savedCount} 条均已保存</span><span>可勾选覆盖更新</span>`;
+    }
+  }
+
+  // ===== 筛选与消息列表 =====
+  function getFilteredMessages() {
+    const q = (document.getElementById('msgSearch').value || '').trim().toLowerCase();
+    const hideSaved = document.getElementById('hideSavedCb').checked;
+    return MESSAGES.filter(m => {
+      if (hideSaved && state.savedIds.has(m.id)) return false;
+      if (q && !m.text.toLowerCase().includes(q) && !(m.widgetTitle || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function onSearchInput() {
+    const v = document.getElementById('msgSearch').value;
+    document.getElementById('searchClear').classList.toggle('show', v.length > 0);
+    renderMsgList();
+  }
+
+  function clearSearch() {
+    document.getElementById('msgSearch').value = '';
+    document.getElementById('searchClear').classList.remove('show');
+    renderMsgList();
+  }
+
+  function selectUnsaved() {
+    state.selectedIds = new Set(MESSAGES.filter(m => !state.savedIds.has(m.id)).map(m => m.id));
+    renderMsgList();
+    renderFooter();
+  }
+
+  function toggleSelectAll() {
+    const visible = getFilteredMessages();
+    const allSelected = visible.length > 0 && visible.every(m => state.selectedIds.has(m.id));
+    if (allSelected) {
+      for (const m of visible) state.selectedIds.delete(m.id);
+    } else {
+      for (const m of visible) state.selectedIds.add(m.id);
+    }
+    renderMsgList();
+    renderFooter();
+  }
+
+  function selectOnlyAI() {
+    const targets = MESSAGES.filter(m => m.role === 'assistant' && (state.savedIds.size === 0 || !state.savedIds.has(m.id)));
+    state.selectedIds = new Set(targets.map(m => m.id));
+    renderMsgList();
+    renderFooter();
+  }
+
+  function toggleRangeMode() {
+    state.rangeMode = !state.rangeMode;
+    state.rangeAnchorId = null;
+    renderQuickChips();
+    renderMsgList();
+  }
+
+  function renderQuickChips() {
+    const unsavedCount = MESSAGES.filter(m => !state.savedIds.has(m.id)).length;
+    const btnUnsaved = document.getElementById('btnSelectUnsaved');
+    btnUnsaved.style.display = state.savedIds.size > 0 ? 'inline-flex' : 'none';
+    btnUnsaved.textContent = `只选新增 (${unsavedCount})`;
+    const allUnsavedExact = unsavedCount > 0
+      && state.selectedIds.size === unsavedCount
+      && [...state.selectedIds].every(id => !state.savedIds.has(id));
+    btnUnsaved.classList.toggle('active', allUnsavedExact);
+
+    const visible = getFilteredMessages();
+    const allSelected = visible.length > 0 && visible.every(m => state.selectedIds.has(m.id));
+    const btnAll = document.getElementById('btnSelectAll');
+    btnAll.textContent = allSelected ? '取消全选' : '全选';
+    btnAll.classList.toggle('active', allSelected);
+
+    document.getElementById('btnRangeMode').classList.toggle('range-on', state.rangeMode);
+    document.getElementById('rangeBanner').classList.toggle('show', state.rangeMode);
+    document.getElementById('hideSavedWrap').style.display = state.savedIds.size > 0 ? 'inline-flex' : 'none';
+  }
+
+  function handleItemClick(id, event, fromCheckbox) {
+    if (state.saving) return;
+    const isShift = event && event.shiftKey;
+
+    if (state.rangeMode) {
+      if (!state.rangeAnchorId) {
+        state.rangeAnchorId = id;
+        state.selectedIds.add(id);
+        document.getElementById('rangeBannerText').textContent = `已选起点 #${MESSAGES.find(m=>m.id===id).index}，请再点击终点消息`;
+      } else {
+        selectRangeBetween(state.rangeAnchorId, id);
+        state.rangeAnchorId = null;
+        state.rangeMode = false;
+      }
+      renderQuickChips();
+      renderMsgList();
+      renderFooter();
+      scrollToChatMessage(id);
+      return;
+    }
+
+    if (isShift && state.lastClickedId) {
+      selectRangeBetween(state.lastClickedId, id);
+      renderQuickChips();
+      renderMsgList();
+      renderFooter();
+      scrollToChatMessage(id);
+      return;
+    }
+
+    if (fromCheckbox) {
+      if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+      else state.selectedIds.add(id);
+      state.lastClickedId = id;
+      renderQuickChips();
+      renderMsgList();
+      renderFooter();
+    } else {
+      // 点击文字区域：定位左侧 ChatGPT 消息并轻闪高亮，同时也可以直接切换勾选
+      scrollToChatMessage(id);
+      if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+      else state.selectedIds.add(id);
+      state.lastClickedId = id;
+      renderQuickChips();
+      renderMsgList();
+      renderFooter();
+    }
+  }
+
+  function selectRangeBetween(idA, idB) {
+    const idxA = MESSAGES.findIndex(m => m.id === idA);
+    const idxB = MESSAGES.findIndex(m => m.id === idB);
+    if (idxA < 0 || idxB < 0) return;
+    const [start, end] = idxA <= idxB ? [idxA, idxB] : [idxB, idxA];
+    for (let i = start; i <= end; i++) {
+      state.selectedIds.add(MESSAGES[i].id);
+    }
+  }
+
+  function scrollToChatMessage(id) {
+    const el = document.getElementById('chat-' + id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1200);
+  }
+
+  function renderMsgList() {
+    renderQuickChips();
+    const list = getFilteredMessages();
+    const container = document.getElementById('msgList');
+    if (list.length === 0) {
+      container.innerHTML = `<div class="empty-state">没有符合条件的消息</div>`;
+      return;
+    }
+    let html = '';
+    let insertedNewDivider = false;
+    for (const m of list) {
+      const isSaved = state.savedIds.has(m.id);
+      const isChecked = state.selectedIds.has(m.id);
+      if (state.savedIds.size > 0 && !isSaved && !insertedNewDivider && !document.getElementById('hideSavedCb').checked) {
+        insertedNewDivider = true;
+        html += `<div class="list-divider">新增消息（未保存）</div>`;
+      }
+      html += `
+        <div class="msg-item ${isChecked ? 'checked' : ''} ${isSaved ? 'saved' : ''} ${state.rangeAnchorId === m.id ? 'range-anchor' : ''}"
+             onclick="handleItemClick('${m.id}', event, false)">
+          <input type="checkbox" class="msg-cb" ${isChecked ? 'checked' : ''}
+                 onclick="event.stopPropagation(); handleItemClick('${m.id}', event, true)" />
+          <div class="msg-body">
+            <div class="msg-top">
+              <span class="msg-idx">${m.index}</span>
+              <span class="role-badge ${m.role}">${m.role === 'user' ? '用户' : 'ChatGPT'}</span>
+              <span class="msg-time">${m.time}</span>
+              ${isSaved
+                ? '<span class="status-pill saved">已保存</span>'
+                : (state.savedIds.size > 0 ? '<span class="status-pill unsaved">新增</span>' : '')}
+            </div>
+            <div class="msg-snippet">${escapeHtml(m.text)}</div>
+            ${(m.hasWidget || m.hasCode) ? `
+              <div class="msg-tags">
+                ${m.hasWidget ? `<span class="mini-tag widget">🧩 ${escapeHtml(m.widgetTitle)}</span>` : ''}
+                ${m.hasCode ? `<span class="mini-tag">&lt;/&gt; 代码块</span>` : ''}
+              </div>` : ''}
+          </div>
+        </div>`;
+    }
+    container.innerHTML = html;
+  }
+
+  // ===== 底部统计与模拟保存 =====
+  function renderFooter() {
+    const selected = MESSAGES.filter(m => state.selectedIds.has(m.id));
+    const aiCount = selected.filter(m => m.role === 'assistant').length;
+    const userCount = selected.filter(m => m.role === 'user').length;
+    const newCount = selected.filter(m => !state.savedIds.has(m.id)).length;
+    const existCount = selected.length - newCount;
+
+    document.getElementById('selMain').textContent = `已选 ${selected.length} / ${MESSAGES.length}`;
+    if (selected.length === 0) {
+      document.getElementById('selSub').textContent = '勾选消息后可保存到所选目录';
+    } else {
+      const parts = [];
+      if (aiCount) parts.push(`${aiCount} 条 AI`);
+      if (userCount) parts.push(`${userCount} 条用户`);
+      if (state.savedIds.size > 0) parts.push(`${newCount} 新增${existCount ? ' · ' + existCount + ' 已存在' : ''}`);
+      document.getElementById('selSub').textContent = parts.join(' · ');
+    }
+
+    const btn = document.getElementById('saveBtn');
+    btn.disabled = selected.length === 0 || state.saving;
+    if (state.saving) {
+      btn.textContent = '保存中…';
+    } else if (state.savedIds.size === 0 && selected.length === MESSAGES.length) {
+      btn.textContent = `全量保存 (${selected.length})`;
+    } else if (state.savedIds.size > 0) {
+      btn.textContent = `增量保存 (${selected.length})`;
+    } else {
+      btn.textContent = `保存选中 (${selected.length})`;
+    }
+  }
+
+  function runSave() {
+    const selected = MESSAGES.filter(m => state.selectedIds.has(m.id));
+    if (selected.length === 0 || state.saving) return;
+    state.saving = true;
+    renderFooter();
+
+    const deck = currentDeck();
+    const sec = deck.sections.find(s => s.id === state.sectionId);
+    const destName = sec ? `${deck.title} / ${sec.title}` : `${deck.title}（末尾）`;
+    const widgetCount = selected.filter(m => m.hasWidget).length;
+
+    const pBox = document.getElementById('progressBox');
+    const pText = document.getElementById('progressText');
+    const pFill = document.getElementById('progressFill');
+    const rBanner = document.getElementById('resultBanner');
+    rBanner.classList.remove('show');
+    pBox.classList.add('show');
+
+    pText.textContent = `1/3 仅对已选的 ${selected.length} 条消息采集组件（共 ${widgetCount} 个图示）…`;
+    pFill.style.width = '30%';
+
+    setTimeout(() => {
+      pText.textContent = `2/3 正在写入「${destName}」…`;
+      pFill.style.width = '75%';
+    }, 550);
+
+    setTimeout(() => {
+      pFill.style.width = '100%';
+      const newlyAdded = selected.filter(m => !state.savedIds.has(m.id)).length;
+      const updated = selected.length - newlyAdded;
+      for (const m of selected) state.savedIds.add(m.id);
+      if (sec) sec.count += newlyAdded;
+      deck.cardCount += newlyAdded;
+      deck.lastSyncedAt = '刚刚';
+      state.selectedIds.clear();
+      state.saving = false;
+
+      pBox.classList.remove('show');
+      rBanner.classList.add('show');
+      document.getElementById('resultText').textContent =
+        `✓ 已新增 ${newlyAdded} 条${updated ? `、核对更新 ${updated} 条` : ''}（保留 ${widgetCount} 个组件）`;
+
+      renderDeckTrigger();
+      renderSyncHint();
+      renderMsgList();
+      renderFooter();
+    }, 1150);
+  }
+
+  function renderAll() {
+    const isOffline = state.scene === 'offline';
+    const conn = document.getElementById('connBadge');
+    conn.classList.toggle('offline', isOffline);
+    conn.innerHTML = isOffline
+      ? '<span class="sp-conn-dot"></span>未连接'
+      : '<span class="sp-conn-dot"></span>已连接';
+    document.getElementById('offlineView').style.display = isOffline ? 'block' : 'none';
+    document.getElementById('onlineView').style.display = isOffline ? 'none' : 'flex';
+
+    renderChatPane();
+    if (!isOffline) {
+      renderDeckTrigger();
+      renderSyncHint();
+      renderMsgList();
+      renderFooter();
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  renderAll();
+</script>
+</body>
+</html>

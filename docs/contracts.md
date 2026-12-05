@@ -9,6 +9,7 @@
 | `shared/src/` | 前后端共用：`types.ts`、`constants.ts`、`scheduler.ts`、`markdown/`、`importText.ts`。包名 `@bnki/shared`，入口 `shared/src/index.ts` |
 | `server/src/` | Fastify + SQLite。`db.ts` 建表，`mappers.ts` 行映射，`settings.ts` 设置读写，`app.ts` 应用工厂，`routes/*.ts` 各组路由 |
 | `web/src/` | React 前端。`store.ts` 全局弹窗状态，`api.ts` 请求函数，`queries.ts` 查询钩子，`ui/` 通用组件，`pages/` 页面，`editor/` 编辑器，`study/` 学习，`dialogs/` 对话框 |
+| `extension/` | Chrome 扩展（Manifest V3，计划中）：侧边栏全量/增量导入 ChatGPT 会话（见 §7） |
 | `prototype/` | HTML 原型（只读）。界面结构、类名、文案以它为准 |
 
 导入共享代码：`import { ... } from '@bnki/shared'`；markdown 模块：`import { ... } from '@bnki/shared/markdown/index'`。
@@ -153,6 +154,7 @@
 - `POST /api/import/text`：`{ deckId, text, format: 'tsv' | 'csv', firstColumnIsSection: boolean }` → `{ cards: number, sections: number }`。用 `shared/src/importText.ts` 的 `parseImportText` 解析，追加到卡片集末尾。
 - `POST /api/import/markdown`：`{ deckId, text, split: 'item' | 'paragraph' | 'hr' }` → `{ cards: number, sections: number }`。
 - `POST /api/import/apkg`：multipart，字段 `file`（`.apkg`），查询参数 `deckId` → `{ cards: number, sections: number }`。
+- `GET /api/import/chatgpt/status?deckId=<id>&conversationId=<cid>`、`POST /api/import/chatgpt`：ChatGPT 会话全量/增量导入（详见 §7）。
 - `GET /api/export/:deckId?format=md|html|csv|json&cloze=keep|answer&sections=<id,id>&inline=1`：文件下载，`Content-Disposition: attachment; filename*=UTF-8''<urlencode(标题.扩展名)>`；`inline=1` 时不加这个头（HTML 打印用）。
 
 ### 3.10 搜索
@@ -256,4 +258,109 @@ export function compileDilTemplate(bodies: string[], source: string): string;
   - 沙箱 → 宿主：`{ type: 'dil:resize', id, height }`、`{ type: 'dil:error', id, message }`
   - 宿主 → 沙箱：`{ type: 'dil:theme', theme: 'light' | 'dark' }`
 - 组件顶部工具栏展示标题与状态圆点，右侧提供「切回静态图 / 恢复实时渲染」按钮；拉取失败或沙箱报错时自动降级为封面图并给出简洁提示。
+
+## 7. ChatGPT 增量导入与 Chrome 扩展约定
+
+> 对应原型：`prototype/chrome-extension-sidepanel.html`（已确认）。
+
+### 7.1 服务端 HTTP API（`server/src/routes/io.ts`、`server/src/import/chatgpt.ts`）
+
+#### 7.1.1 查询同步状态
+
+`GET /api/import/chatgpt/status?deckId=<id>&conversationId=<cid>`
+
+- 校验：`deckId`、`conversationId` 必填（缺省返回 400）；目标卡片集不存在或已软删除返回 404。
+- 响应：
+  ```ts
+  {
+    deckId: string;
+    conversationId: string;
+    savedMessageIds: string[];    // 映射中对应卡片仍未删除（deleted_at IS NULL）的 messageId 列表
+    lastSectionId: string | null; // 该会话上次导入所选目录 id；若该目录不存在或已删除则返回 null
+    lastSyncedAt: number | null;  // 该会话上次同步时间戳（ms）
+  }
+  ```
+- 兼容：读取时优先查 `decks.display_cfg.chatgptImports[conversationId]`，不存在时回退兼容旧的单会话字段 `decks.display_cfg.chatgptImport`（仅当其 `conversationId` 一致）。
+
+#### 7.1.2 全量 / 增量导入
+
+`POST /api/import/chatgpt`
+
+- 请求体（向后兼容旧油猴脚本）：
+  ```ts
+  {
+    deckId: string;
+    source?: 'json';              // 默认 'json'，其余值 400
+    conversation: unknown;        // ChatGPT /backend-api/conversation/:id 返回的原始 JSON
+    images?: CapturedImage[];     // 本次选中消息采集到的组件/徽章/Mermaid 截图（省略默认 []）
+    messageIds?: string[];        // 可选：指定要导入的消息 id 列表；省略时保持旧行为（导入全部 AI 回答）
+    sectionId?: string | null;    // 可选：插入目标目录 id；省略或 null 时追加到卡片集末尾
+  }
+  ```
+- 规则：
+  1. **消息筛选**：
+     - `messageIds` 省略：调用既有 `selectAssistantMessages(conversation)`，全量导入全部 AI 回答（保持旧调用方 100% 兼容）。
+     - `messageIds` 传入：必须是非空字符串数组（空数组返回 400 `请选择至少一条消息`）。从对话主线（`current_node` 沿 `parent` 回溯正序，或 `messages` / `assistant_messages`）中按时间正序选出 `id` 命中 `messageIds` 且非隐藏、非空的消息，**同时支持 `role === 'assistant'` 与 `role === 'user'`**。
+  2. **卡片内容生成**：
+     - `role === 'assistant'`：沿用 `renderAnswerMarkdownWithImages`（提取可离线 `.widget.json` + 真实截图封面 / 占位 SVG 封面 / 三档组件兜底）。
+     - `role === 'user'`：直接以用户消息原文作为笔记卡 `front`（规范化换行，不走 DIL 解析，不消耗 `images` 队列）。
+  3. **目录插入位置（`sectionId`）**：
+     - `sectionId` 为非空字符串时：校验该条目属于目标 `deckId` 且 `kind = 'section'` 且 `deleted_at IS NULL`（否则返回 400 `目录不存在`）。
+     - 定位该目录块末尾：按 `position, id` 升序向后扫描，直到遇到第一个 `kind = 'section'` 且 `level <= target.level` 的条目为止；其前一项为 `anchor`，下一项为 `next`（若无则插在卡片集末尾）。
+     - 新建卡片按时间正序插在 `anchor` 与 `next` 之间（若 `next` 存在，在区间 `(anchor.position, next.position)` 均匀切分小数 position；否则从 `anchor.position + 1` 递增）。
+     - 已存在映射且未删除的卡片，仅在「用户未手工编辑过（`storedHash === null || frontHash(row.front) === storedHash`）且新内容不同」时原地更新 `front`，不改变其原有 `position`。
+  4. **多会话映射持久化（`decks.display_cfg`）**：
+     - 写入 `displayCfg.chatgptImports[conversationId]`：
+       ```ts
+       {
+         cards: Record<string, { cardId: string; frontHash: string }>;
+         lastSectionId: string | null;
+         lastSyncedAt: number;
+       }
+       ```
+     - 若存在旧字段 `displayCfg.chatgptImport`，迁移或同步保留兼容，确保同一卡片集接收多段不同会话的增量导入时互不覆盖。
+- 响应体（在原有字段上增量补充，不破坏旧调用方）：
+  ```ts
+  {
+    cards: number;      // 本次处理的有效消息总数（created + updated + skipped）
+    created: number;    // 新建卡片数
+    updated: number;    // 内容变更且原地更新的卡片数
+    skipped: number;    // 已存在且未改动（或用户手动编辑受保护）跳过的卡片数
+    media: number;
+    fallback: number;
+    widgets: number;
+    mismatch: number;
+    issues: (CardReport & { messageId: string })[];
+    reports: (CardReport & { messageId: string })[];
+  }
+  ```
+
+#### 7.1.3 复用现有接口
+
+Chrome 扩展直接复用以下已有接口，不另造重复端点：
+
+- 分类列表：`GET /api/folders`
+- 卡片集列表：`GET /api/decks?view=all&sort=updated`
+- 目录列表：`GET /api/decks/:id/items`（前端筛选 `kind === 'section'`）
+- 原地新建目录：`POST /api/items`（`{ deckId, kind: 'section', level, title }`）
+
+### 7.2 Chrome 扩展架构约定（`extension/`，Manifest V3）
+
+- **形态**：Chrome Manifest V3 扩展，使用原生 `chrome.sidePanel`（点击工具栏图标在当前标签页打开/关闭侧边栏，左边缘调宽由浏览器原生提供）。
+- **权限**：
+  - `permissions`: `["sidePanel", "activeTab", "storage"]`
+  - `host_permissions`: `["https://chatgpt.com/*", "https://chat.openai.com/*", "http://localhost:18420/*", "http://127.0.0.1:18420/*", "<all_urls>"]`（`<all_urls>` 仅用于后台将 ChatGPT 图示内的跨域图片转为 data URL，避免截图画布污染）。
+- **模块职责**：
+  - `manifest.json`：声明 MV3、Side Panel 入口、Content Script（仅匹配 `chatgpt.com` / `chat.openai.com`）与 Service Worker。
+  - `background`（Service Worker）：
+    1. 点击扩展图标触发打开 Side Panel；
+    2. 代理跨域图片拉取转 data URL；
+    3. 中转 Side Panel 与当前活动 ChatGPT 标签页之间的消息。
+  - `content`（注入 ChatGPT 页面）：
+    1. 读取当前 URL 的 `conversationId`，拉取 `/api/auth/session` 与 `/backend-api/conversation/:id`，返回主线消息清单（`id`, `index`, `role`, `createTime`, `text`, `hasWidget`, `hasCode`）及原始 JSON；
+    2. 响应 `scrollToMessage(messageId)` 指令，滚动定位并闪烁高亮页面中对应消息；
+    3. 响应 `captureFigures(messageIds)` 指令：**仅对 `messageIds` 中的 AI 回答采集组件/徽章/Mermaid 截图**（优先直接截取已挂载的 `[data-response-body]`，仅当目标 `messageId` 尚未挂载时再按需撑高/滚动，截完还原滚动位置），复用伪元素实体化与跨域图片内联逻辑。
+  - `sidepanel`（侧边栏 UI）：
+    1. 按 `prototype/chrome-extension-sidepanel.html` 实现连接状态检测、卡片集/目录两级选择器、原地新建目录、消息搜索与筛选（只选新增、全选、仅 AI、连选 / `Shift + 点击`、隐藏已保存）、保存进度与结果提示；
+    2. 本地 `chrome.storage.local` 记住按 `conversationId` 关联的上次目标 `deckId`（与服务端 `lastSectionId` 配合实现一键续传）。
 
