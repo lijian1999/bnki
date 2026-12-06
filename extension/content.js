@@ -164,7 +164,10 @@ async function captureMounted(captured, targetSet) {
       if (type === 'math') return false;
       if (type === 'badge') return false;
       if (type === 'radio-group' || type === 'radio' || type === 'button') return false;
-      return !el.querySelector('input[type=radio],[role=radio]');
+      // segmented-control 内部虽然渲染成 radio input，但服务端把它当可离线 widget 处理、
+      // 会消费一张截图当封面，所以后代检查只跳过真正的选择题组件（含 radio-group / radio），
+      // 保证截图队列与服务端消费顺序一致。
+      return !el.querySelector('[data-d-component="radio-group"],[data-d-component="radio"]');
     });
 
     const writingBlocks = [...body.querySelectorAll('[class*="writing-block-editor"]')].filter(

@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildApp } from '../app';
+import { renderMarkdown } from '@bnki/shared/markdown';
 import type { Ctx } from '../app';
 
 let tmpDir: string;
@@ -888,7 +889,9 @@ const questions = [
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body).toMatchObject({ cards: 1, media: 0, fallback: 0, widgets: 2, mismatch: 0 });
-    expect(body.issues).toEqual([]);
+    // 两个组件都没有网页截图、用的是占位封面，体检必须报出来
+    expect(body.issues.length).toBe(1);
+    expect(body.issues[0].placeholderCovers).toBe(2);
 
     const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
     const refs = widgetRefs(front);
@@ -911,6 +914,85 @@ const questions = [
     const staticPayload = readWidget(refs.find((r) => readWidget(r.hash).kind === 'static')!.hash);
     expect(staticPayload.bodies).toEqual([]);
     expect(staticPayload.tags).toEqual(expect.arrayContaining(['box', 'svg']));
+  });
+
+  it('组件标题里的模板表达式被清洗掉，alt 也不再是原始模板', async () => {
+    const deckId = insertDeck();
+    const text = '<box><title>{item.cn} {item.en}</title><text>甲</text></box>';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]), images: [] },
+    });
+    expect(res.statusCode).toBe(200);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    const refs = widgetRefs(front);
+    expect(refs.length).toBe(1);
+    const payload = readWidget(refs[0].hash);
+    expect(payload.title as string).not.toContain('{');
+    expect(payload.title).toBe('甲');
+    // 卡片 alt 跟着标题走，同样不能残留 `{`
+    const alt = front.match(/!\[([^\]]*)\]\(media\/[^)]*#widget=/)?.[1];
+    expect(alt).toBeTruthy();
+    expect(alt).not.toContain('{');
+  });
+
+  it('标题里的成对方括号原样保留在 alt 里，图片仍能正确解析', async () => {
+    const deckId = insertDeck();
+    const text = '<box><title>[A] 版本</title><text>甲</text></box>';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]), images: [] },
+    });
+    expect(res.statusCode).toBe(200);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    // 成对方括号不转义，alt 与 storedTitle 一致
+    expect(front).toContain('![[A] 版本](media/');
+    const hash = front.match(/#widget=([0-9a-f]{16})/)?.[1];
+    expect(hash).toBeTruthy();
+    expect(readWidget(hash!).title).toBe('[A] 版本');
+    // 渲染成图片，alt 还原为 [A] 版本，而不是被解析成链接
+    const html = renderMarkdown(front);
+    expect(html).toContain('<img');
+    expect(html).toContain('alt="[A] 版本"');
+    expect(html).not.toContain('<a href="media/');
+  });
+
+  it('标题里的未闭合方括号在 alt 中去掉，避免图片被解析成链接', async () => {
+    const deckId = insertDeck();
+    const text = '<box><title>版本 [通道</title><text>甲</text></box>';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]), images: [] },
+    });
+    expect(res.statusCode).toBe(200);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).toContain('![版本 通道](media/');
+    const html = renderMarkdown(front);
+    expect(html).toContain('<img');
+    expect(html).not.toContain('<a href="media/');
+  });
+
+  it('占位封面计入体检 issues，front 封面是 SVG', async () => {
+    const deckId = insertDeck();
+    const text = '<box gap={1}>甲</box>';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([text]), images: [] },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    // mismatch 语义不变：组件确实用上了封面（占位 SVG），视觉节点数与封面数一致
+    expect(body.mismatch).toBe(0);
+    expect(body.issues.length).toBe(1);
+    expect(body.issues[0].placeholderCovers).toBe(1);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    const refs = widgetRefs(front);
+    expect(refs.length).toBe(1);
+    expect(refs[0].cover).toMatch(/^media\/[0-9a-f]{16}\.svg$/);
   });
 
   it('三档不可离线组件（chart）不转组件，继续走截图/退化逻辑', async () => {

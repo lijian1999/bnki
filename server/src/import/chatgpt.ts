@@ -1745,6 +1745,8 @@ export interface CardReport {
   visualNodes: number;
   /** 实际用上的块级截图数。 */
   componentImages: number;
+  /** 没有网页截图、改用占位 SVG 当封面的组件数。 */
+  placeholderCovers: number;
   /** 采集不到、退化成文字的节点数。 */
   fallback: number;
   /** 卡片里残留的 DIL 标签。 */
@@ -1795,19 +1797,20 @@ function widgetKindOf(node: DilNode, tags: string[], bodies: string[]): 'interac
   return 'static';
 }
 
-/** 去掉文本里的 DIL 模板指令（{@body}/{#each}/{#if}/{:else}/{/each}/{/if}），普通插值 {expr} 留着。 */
+/**
+ * 去掉文本里的所有 DIL 模板表达式（{@body}/{#each}/{#if}/{:else}/{/each}/{/if} 以及普通插值 {expr}）。
+ * 未闭合的 `{` 说明后面的模板代码不完整，从该 `{` 到结尾整段丢弃。
+ */
 function stripTemplateDirectives(s: string): string {
   let out = '';
   let i = 0;
   while (i < s.length) {
     if (s[i] === '{') {
       const end = findMatchingBrace(s, i);
-      const inner = end > i ? s.slice(i + 1, end).trimStart() : '';
-      if (end > i && /^[@#/:]/.test(inner)) {
-        i = end + 1;
-        out += ' ';
-        continue;
-      }
+      if (end < 0) break;
+      i = end + 1;
+      out += ' ';
+      continue;
     }
     out += s[i++];
   }
@@ -1905,10 +1908,24 @@ export function buildWidgetCoverSvg(title: string, kind: 'interactive' | 'static
   ].join('');
 }
 
-/** 图片 alt：去掉会破坏 Markdown 图片语法的字符。 */
+/**
+ * 图片 alt：换行换成空格；方括号成对且顺序正确时原样保留（markdown-it 能正确解析嵌套方括号），
+ * 否则整段去掉方括号——alt 里出现未闭合的 `[` 会让 `![...](...)` 被解析成链接，组件图失效。
+ */
 function escapeAlt(s: string): string {
-  const t = s.replace(/[\[\]\n\r]/g, '').trim();
-  return t || '图示';
+  const t = s.replace(/[\n\r]+/g, ' ').trim();
+  let depth = 0;
+  let balanced = true;
+  for (const ch of t) {
+    if (ch === '[') depth++;
+    else if (ch === ']') {
+      if (depth === 0) { balanced = false; break; }
+      depth--;
+    }
+  }
+  if (depth !== 0) balanced = false;
+  const safe = balanced ? t : t.replace(/[\[\]]/g, '');
+  return safe || '图示';
 }
 
 const DIL_TAG_RE =
@@ -2009,6 +2026,7 @@ export function renderAnswerMarkdownWithImages(
   let fallback = 0;
   let visualNodes = 0;
   let componentImages = 0;
+  let placeholderCovers = 0;
   const expectedText: string[] = [];
   const blocks: string[] = [];
 
@@ -2132,6 +2150,7 @@ export function renderAnswerMarkdownWithImages(
       if (!coverPath) {
         const svg = opts.saveMedia(Buffer.from(buildWidgetCoverSvg(payload.title, payload.kind), 'utf8'), 'image/svg+xml');
         coverPath = svg.path;
+        placeholderCovers++;
       }
       visualNodes++;
       componentImages++;
@@ -2161,6 +2180,7 @@ export function renderAnswerMarkdownWithImages(
   const report: CardReport = {
     visualNodes,
     componentImages,
+    placeholderCovers,
     fallback,
     leftoverTags: [...new Set(noCode.match(DIL_TAG_RE) ?? [])],
     leftoverLatex: (noCode.match(/\\\[|\\\(/g) ?? []).length,

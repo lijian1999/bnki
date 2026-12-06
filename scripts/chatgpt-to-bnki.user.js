@@ -247,6 +247,9 @@ return undefined;
       );
       // 块级视觉组件：统一成一个队列，按文档顺序编号。
       // 选择题组件（radio-group / radio / button）交给服务端渲染成选项文字，不截图；
+      // segmented-control 内部虽然渲染成 radio input，但服务端把它当可离线 widget 处理、
+      // 会消费一张截图当封面，所以后代检查只跳过真正的选择题组件（含 radio-group / radio），
+      // 保证截图队列与服务端消费顺序一致；
       // 其它组件即使内部有按钮（图片框的展开按钮）也要截图。
       // 服务端不看类型名、只看顺序（第 N 个视觉节点 ↔ 第 N 张截图），
       // 这样 AsyncImage 渲染成 box、WritingBlock 渲染成编辑器 widget 都不会错位。
@@ -256,7 +259,7 @@ return undefined;
         if (type === 'math') return false; // 公式走 KaTeX 文本，不截图
         if (type === 'badge') return false; // 徽章是行内组件，单独采集
         if (type === 'radio-group' || type === 'radio' || type === 'button') return false;
-        return !el.querySelector('input[type=radio],[role=radio]');
+        return !el.querySelector('[data-d-component="radio-group"],[data-d-component="radio"]');
       });
 
       // WritingBlock 是 ProseMirror 编辑器 widget，不在 data-d-component 里，

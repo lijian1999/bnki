@@ -241,6 +241,7 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     const issues = reports.filter(
       (r) =>
         r.visualNodes !== r.componentImages ||
+        r.placeholderCovers > 0 ||
         r.leftoverTags.length > 0 ||
         r.leftoverLatex > 0 ||
         r.brokenTables > 0 ||
