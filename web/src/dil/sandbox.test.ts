@@ -475,6 +475,29 @@ describe('text 组件保留空白', () => {
   });
 });
 
+describe('list 的编号 / 连接线与列表项纵向布局', () => {
+  it('list-item 的子节点包进纵向容器，标题、代码块、说明各占一行', () => {
+    const fence = '```cpp\n      a = 1;\n      b = 2;\n      ```';
+    const code = compileDilTemplate([], `<box>\n  <list connector="solid" marker="number" gap={3}>\n    <list-item>\n      **标题**\n\n      ${fence}\n\n      <text>说明</text>\n    </list-item>\n  </list>\n</box>`);
+    const s = mount(code);
+    const list = s.root.querySelector('[data-dil="list"]');
+    expect(list?.getAttribute('data-marker')).toBe('number');
+    expect(list?.getAttribute('data-connector')).toBe('solid');
+    const body = s.root.querySelector('[data-dil="list-item"] > .dil-list-item-body');
+    expect(body).toBeTruthy();
+    expect(body?.querySelector('pre')).toBeTruthy();
+    expect(body?.querySelector('[data-dil="text"]')).toBeTruthy();
+    expect(s.errors).toEqual([]);
+  });
+
+  it('列表编号与连接线样式已内置', () => {
+    const html = buildSandboxHtml('DIL.render(function(){ return __dil.h("text", null, "hi"); });', { id: 'w6', theme: 'light' });
+    expect(html).toContain('counter(dil-list)');
+    expect(html).toContain('[data-dil="list"][data-connector="solid"]::before');
+    expect(html).toContain('.dil-list-item-body');
+  });
+});
+
 describe('全部组件均可离线渲染', () => {
   it('67 个组件都能产出带 data-dil 的宿主元素且无运行错误', () => {
     const children = SUPPORTED_DIL_COMPONENTS

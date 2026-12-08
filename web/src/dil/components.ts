@@ -784,13 +784,17 @@ const RUNTIME_BODY = String.raw`
     list: function (p, c, api) {
       api.attr('data-variant', String(p.variant || 'default'));
       api.attr('data-gap', p.gap === undefined ? '' : String(p.gap));
+      // 列表级 marker / connector 由 CSS 应用到所有列表项（编号、连接线）。
+      api.attr('data-marker', String(p.marker || 'dot'));
+      api.attr('data-connector', String(p.connector || 'none'));
       return null;
     },
 
     'list-item': function (p, c, api) {
       api.attr('data-marker', String(p.marker || p.bullet || 'dot'));
       if (p.index !== undefined) api.attr('data-index', String(p.index));
-      return null;
+      // 标题、代码块、说明纵向排列，避免挤在同一行、代码块被压成窄列。
+      return h('div', { class: 'dil-list-item-body' }, c);
     },
 
     'loading-indicator': function (p, c, api) {

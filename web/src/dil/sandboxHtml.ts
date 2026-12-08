@@ -131,14 +131,30 @@ a:hover { text-decoration: underline; }
 [data-dil="math"] i { font-style: italic; }
 
 /* —— 列表 / 表格 —— */
-[data-dil="list"] { display: flex; flex-direction: column; gap: 6px; }
-[data-dil="list-item"] { display: flex; align-items: flex-start; gap: 10px; }
+[data-dil="list"] { display: flex; flex-direction: column; gap: 6px; position: relative; }
+[data-dil="list-item"] { display: flex; align-items: flex-start; gap: 10px; position: relative; }
 [data-dil="list-item"]::before {
   content: ""; flex: 0 0 auto; width: 6px; height: 6px; margin-top: 8px;
   border-radius: 50%; background: var(--dil-faint);
 }
 [data-dil="list-item"][data-marker="none"]::before { display: none; }
-[data-dil="list-item"][data-marker="number"]::before { content: attr(data-index); width: auto; height: auto; background: none; color: var(--dil-faint); font-size: 12px; margin-top: 3px; }
+/* 列表项内容纵向排列：标题、代码块、说明各占一行。 */
+.dil-list-item-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+/* 列表级 marker="number"：按出现顺序自动编号。 */
+[data-dil="list"][data-marker="number"] { counter-reset: dil-list; }
+[data-dil="list"][data-marker="number"] > [data-dil="list-item"] { counter-increment: dil-list; }
+[data-dil="list"][data-marker="number"] > [data-dil="list-item"]::before {
+  content: counter(dil-list); width: 20px; height: auto; background: none;
+  color: var(--dil-muted); font-size: 12px; line-height: 1.6; margin-top: 2px;
+  text-align: center; border-radius: 0;
+}
+[data-dil="list"][data-marker="number"] > [data-dil="list-item"][data-index]::before { content: attr(data-index); }
+/* connector="solid"：在 marker 列画一条贯穿各项的竖线（画在内容之前，标记盖在上面）。 */
+[data-dil="list"][data-connector="solid"]::before {
+  content: ""; position: absolute; left: 3px; top: 16px; bottom: 30px; width: 1px;
+  background: var(--dil-line-2);
+}
+[data-dil="list"][data-marker="number"][data-connector="solid"]::before { left: 10px; top: 22px; bottom: 27px; }
 [data-dil="list-item-description"] { color: var(--dil-muted); font-size: 12.5px; }
 [data-dil="table"] { display: block; border: 1px solid var(--dil-line); border-radius: 10px; overflow: hidden; background: var(--dil-panel); }
 [data-dil="table-row"], .dil-tr { display: grid; grid-auto-flow: column; align-items: center; gap: 10px; padding: 9px 12px; }
