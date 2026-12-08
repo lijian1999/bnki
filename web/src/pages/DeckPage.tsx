@@ -532,8 +532,10 @@ export default function DeckPage() {
     }
     const t = e.target as HTMLElement | null;
     if (!t || !deck) return;
+    // 输入框 / 可编辑区域里的点击不参与选中，也不清空选区
+    if (t.closest('input, textarea, [contenteditable]')) return;
     const itemEl = t.closest('[data-item]');
-    if (itemEl && !t.closest('input')) {
+    if (itemEl) {
       if (secTimerRef.current) clearTimeout(secTimerRef.current);
       const id = itemEl.getAttribute('data-item')!;
       const it = items.find((x) => x.id === id);
@@ -566,7 +568,9 @@ export default function DeckPage() {
   handlersRef.current.onDblClick = (e: MouseEvent): void => {
     if (!deck) return;
     const t = e.target as HTMLElement | null;
-    const itemEl = t?.closest?.('[data-item]');
+    // 输入框 / 可编辑区域里的双击是选词，不要重新进入改名，也不要清掉选区
+    if (!t || t.closest('input, textarea, [contenteditable]')) return;
+    const itemEl = t.closest('[data-item]');
     if (!itemEl) return;
     const id = itemEl.getAttribute('data-item')!;
     if (secTimerRef.current) clearTimeout(secTimerRef.current);
@@ -1064,7 +1068,7 @@ export default function DeckPage() {
       key={s.id}
       className={`section-h l${s.level}${s.collapsed ? ' collapsed' : ''}${sel.has(s.id) ? ' sel' : ''}${drag?.id === s.id ? ' dragging' : ''}`}
       data-item={s.id}
-      draggable
+      draggable={renaming !== s.id}
       style={dropStyle(s.id, false)}
       onDragStart={onItemDragStart(s.id)}
       onDragOver={onItemDragOver(s.id, false)}

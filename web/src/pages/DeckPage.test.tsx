@@ -149,6 +149,26 @@ describe('卡片集页', () => {
     expect(container.textContent).toContain('答案2');
   });
 
+  it('目录改名时行不可拖拽，点击或双击输入框不清掉选中项', async () => {
+    const { container } = renderDeck();
+    await waitTitle();
+    const rowA = container.querySelector('.section-h[data-item="A"]') as HTMLElement;
+    fireEvent.click(rowA);
+    await waitFor(() => expect(rowA.classList.contains('sel')).toBe(true));
+    fireEvent.doubleClick(rowA);
+    const input = await waitFor(() => {
+      const el = container.querySelector('#rename-input') as HTMLInputElement | null;
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    // 改名时外层目录行不再是拖拽源，输入框里拖选文字不会被行拖拽接走
+    expect(rowA.getAttribute('draggable')).toBe('false');
+    fireEvent.click(input);
+    expect(rowA.classList.contains('sel')).toBe(true);
+    fireEvent.doubleClick(input);
+    expect(rowA.classList.contains('sel')).toBe(true);
+  });
+
   it('新建目录沿用上次新建的级别，新建后改过级别的按改后的算', async () => {
     localStorage.removeItem('bnki.lastSection.d1');
     // 浮动工具栏挂在 #main 上
