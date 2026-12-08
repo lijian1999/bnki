@@ -433,8 +433,20 @@ export function buildSandboxHtml(compiledCode: string, opts: SandboxOptions): st
     // 高度上报：内容变化 / 每次渲染后都通知宿主，宿主据此调整 iframe 高度。
     'var __dilLastH = -1;',
     'function __dilMeasure() {',
+    // 测量时临时隐藏滚动条：滚动条会挤占内容宽度，让代码块折行、内容变高；
+    // 宿主又按上报高度调整 iframe，高度一变滚动条又消失 —— 两者互相影响会无限来回跳。
+    '  var de = document.documentElement;',
+    '  var prevOverflow = de.style.overflow;',
+    // 隐藏滚动条可能把滚动位置夹回 0，先记下来，测完再还原。
+    '  var prevScroll = de.scrollTop;',
+    '  de.style.overflow = \'hidden\';',
     // 只测 body：documentElement.scrollHeight 等于 iframe 当前视口高，会把短组件撑高、长组件测偏小。
-    '  var h = Math.max(document.body.scrollHeight || 0, 80);',
+    '  var rectH = document.body.getBoundingClientRect().height;',
+    '  var h = Math.max(document.body.scrollHeight || 0, rectH || 0, 80);',
+    '  de.style.overflow = prevOverflow;',
+    '  if (prevScroll) de.scrollTop = prevScroll;',
+    // 向上取整：亚像素高度（如 280.4）截成 280 会让宿主设的高度比内容矮，滚动条再次出现。
+    '  h = Math.ceil(h);',
     '  if (h === __dilLastH) return;',
     '  __dilLastH = h;',
     '  try { window.parent.postMessage({ type: \'dil:resize\', id: window.__dilId, height: h }, \'*\'); } catch (e) {}',

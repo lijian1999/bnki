@@ -583,4 +583,11 @@ describe('buildSandboxHtml', () => {
     expect(html).toContain('requestAnimationFrame');
     expect(html).toContain('window.onerror');
   });
+
+  it('高度测量先隐藏滚动条并向上取整，避免高度与滚动条互相影响来回跳', () => {
+    const html = buildSandboxHtml(code, { id: 'w5', theme: 'light' });
+    expect(html).toContain("de.style.overflow = 'hidden'");
+    expect(html).toContain('getBoundingClientRect().height');
+    expect(html).toContain('Math.ceil(h)');
+  });
 });
