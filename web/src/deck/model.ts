@@ -80,18 +80,25 @@ export function insertAfterId(items: Item[], selectedId: string | undefined): st
 }
 
 /** 拖拽：把 dragId 放到 targetId 的前面（after=false）或后面（after=true）。
- *  拖的是目录且 onlyHeading=false 时带上整个目录块。目标在被拖的块里时返回 null。 */
+ *  拖的是目录且 onlyHeading=false 时带上整个目录块。
+ *  extraIds 是一起移动的卡片（框选多张后拖其中一张时传整个选区）；目录项忽略，
+ *  结果按 items 里的页面顺序排列。目标在被拖的块里时返回 null。 */
 export function computeDrop(
   items: Item[],
   dragId: ID,
   targetId: ID,
   after: boolean,
   onlyHeading: boolean,
+  extraIds: readonly ID[] = [],
 ): { ids: ID[]; afterId: ID | null } | null {
   const it = items.find((x) => x.id === dragId);
   if (!it) return null;
   const ids: ID[] =
-    it.kind === 'section' && !onlyHeading ? items.slice(...sectionBlock(items, dragId)).map((x) => x.id) : [dragId];
+    it.kind === 'section' && !onlyHeading
+      ? items.slice(...sectionBlock(items, dragId)).map((x) => x.id)
+      : it.kind === 'card'
+        ? items.filter((x) => x.kind === 'card' && (x.id === dragId || extraIds.includes(x.id))).map((x) => x.id)
+        : [dragId];
   if (ids.includes(targetId)) return null;
   const gone = new Set(ids);
   const rest = items.filter((x) => !gone.has(x.id));

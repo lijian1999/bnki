@@ -108,6 +108,23 @@ describe('computeDrop', () => {
     const items: Item[] = [sec('A', 1), card('1'), sec('B', 1, true), card('2')];
     expect(computeDrop(items, '1', 'B', true, false)).toEqual({ ids: ['1'], afterId: '2' });
   });
+
+  it('框选多张后拖其中一张：选区里的卡片一起移动，按页面顺序排列', () => {
+    const items: Item[] = [sec('A', 1), card('1'), card('2'), card('3'), card('4')];
+    // 选区顺序来自点击先后，结果要按 items 顺序
+    expect(computeDrop(items, '3', '4', true, false, ['3', '1'])).toEqual({ ids: ['1', '3'], afterId: '4' });
+    expect(computeDrop(items, '1', '4', false, false, ['1', '3'])).toEqual({ ids: ['1', '3'], afterId: '2' });
+  });
+
+  it('选区里的目录不跟着卡片走', () => {
+    const items: Item[] = [sec('A', 1), card('1'), card('2'), sec('B', 1), card('3')];
+    expect(computeDrop(items, '1', '3', false, false, ['1', 'B'])).toEqual({ ids: ['1'], afterId: 'B' });
+  });
+
+  it('拖拽目标本身在选区里时返回 null', () => {
+    const items: Item[] = [sec('A', 1), card('1'), card('2'), card('3')];
+    expect(computeDrop(items, '1', '2', false, false, ['1', '2'])).toBeNull();
+  });
 });
 
 describe('beforeBlock', () => {

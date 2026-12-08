@@ -160,7 +160,8 @@ export default function DeckPage() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<ID | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
-  const [drag, setDrag] = useState<{ id: ID; alt: boolean } | null>(null);
+  // ids = 这次拖拽一起移动的项；框选多张后拖其中一张时是整个选区
+  const [drag, setDrag] = useState<{ id: ID; ids: ID[]; alt: boolean } | null>(null);
   const [dropInfo, setDropInfo] = useState<{ id: ID; after: boolean } | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [speakOn, setSpeakOn] = useState(false);
@@ -966,7 +967,10 @@ export default function DeckPage() {
 
   const onItemDragStart = (id: ID) => (e: RDragEvent) => {
     e.dataTransfer.effectAllowed = 'move';
-    setDrag({ id, alt: e.altKey });
+    const it = items.find((x) => x.id === id);
+    // 拖的是选区里的一张卡：整个选区一起走；目录仍按目录块处理
+    const extra = it?.kind === 'card' && selRef.current.size > 1 && selRef.current.has(id) ? [...selRef.current] : [];
+    setDrag({ id, ids: [id, ...extra.filter((x) => x !== id)], alt: e.altKey });
   };
   const onItemDragOver = (id: ID, isCard: boolean) => (e: RDragEvent) => {
     if (!dragRef.current) return;
@@ -975,8 +979,8 @@ export default function DeckPage() {
     e.preventDefault();
     setDropInfo((d) => (d && d.id === id && d.after === after ? d : { id, after }));
   };
-  const dropOn = (d: { id: ID; alt: boolean }, id: ID, after: boolean, altKey: boolean): void => {
-    const res = computeDrop(items, d.id, id, after, d.alt || altKey);
+  const dropOn = (d: { id: ID; ids: ID[]; alt: boolean }, id: ID, after: boolean, altKey: boolean): void => {
+    const res = computeDrop(items, d.id, id, after, d.alt || altKey, d.ids);
     if (!res) {
       if (id !== d.id) toast('不能放到自己里面');
       return;
@@ -1066,7 +1070,7 @@ export default function DeckPage() {
   const sectionRow = (s: SectionItem, count: number): JSX.Element => (
     <div
       key={s.id}
-      className={`section-h l${s.level}${s.collapsed ? ' collapsed' : ''}${sel.has(s.id) ? ' sel' : ''}${drag?.id === s.id ? ' dragging' : ''}`}
+      className={`section-h l${s.level}${s.collapsed ? ' collapsed' : ''}${sel.has(s.id) ? ' sel' : ''}${drag?.ids.includes(s.id) ? ' dragging' : ''}`}
       data-item={s.id}
       draggable={renaming !== s.id}
       style={dropStyle(s.id, false)}
@@ -1088,7 +1092,7 @@ export default function DeckPage() {
   const cardCell = (c: CardItem): JSX.Element => (
     <div
       key={c.id}
-      className={`mini-card col-${c.color || 'default'}${sel.has(c.id) ? ' sel' : ''}${drag?.id === c.id ? ' dragging' : ''}`}
+      className={`mini-card col-${c.color || 'default'}${sel.has(c.id) ? ' sel' : ''}${drag?.ids.includes(c.id) ? ' dragging' : ''}`}
       data-item={c.id}
       draggable
       style={dropStyle(c.id, true)}

@@ -211,6 +211,38 @@ describe('卡片集页', () => {
     expect(await screen.findByText('撤销')).toBeTruthy();
   });
 
+  it('框选多张后拖其中一张：整块一起移动', async () => {
+    itemsArr = [
+      { id: 'A', deckId: 'd1', kind: 'section', position: 1, level: 1, title: '目录A', collapsed: false, createdAt: 1, updatedAt: 1 },
+      ...['c1', 'c2', 'c3', 'c4'].map((id, i): CardItem => ({
+        id, deckId: 'd1', kind: 'card', position: i + 2, cardType: 'note',
+        front: `卡片${id}`, hint: '', back: '', color: 'default', createdAt: 1, updatedAt: 1, state: null,
+      })),
+    ];
+    const { container } = renderDeck();
+    await waitTitle();
+    const cardEl = (id: string) => container.querySelector(`.mini-card[data-item="${id}"]`) as HTMLElement;
+    fireEvent.click(cardEl('c1'));
+    fireEvent.click(cardEl('c2'), { metaKey: true });
+    await waitFor(() => {
+      expect(cardEl('c1').classList.contains('sel')).toBe(true);
+      expect(cardEl('c2').classList.contains('sel')).toBe(true);
+    });
+    const dt = { effectAllowed: '' };
+    fireEvent.dragStart(cardEl('c1'), { dataTransfer: dt });
+    // 拖拽中的两张卡都标成 dragging，不是只有按住的那一张
+    expect(cardEl('c1').classList.contains('dragging')).toBe(true);
+    expect(cardEl('c2').classList.contains('dragging')).toBe(true);
+    fireEvent.dragOver(cardEl('c4'), { dataTransfer: dt, clientX: 0, clientY: 0 });
+    fireEvent.drop(cardEl('c4'), { dataTransfer: dt, clientX: 0, clientY: 0 });
+    await waitFor(() => {
+      const mv = calls.find((c) => c.method === 'POST' && c.url === '/api/items/move');
+      expect(mv).toBeTruthy();
+      expect((mv!.body as { ids: string[]; afterId: string }).ids).toEqual(['c1', 'c2']);
+      expect((mv!.body as { ids: string[]; afterId: string }).afterId).toBe('c3');
+    });
+  });
+
   it('搜索只留命中的卡片并高亮', async () => {
     const { container } = renderDeck();
     await waitTitle();
