@@ -1,6 +1,6 @@
 // HTTP 请求层：每个接口一个方法，路径与字段见 docs/contracts.md 第 3 节。
 import type {
-  CardColor, CardItem, CardState, CardType, DeckSort, DeckSummary, Folder, ID, Item, QueueEntry, Rating, Settings, StudyContent,
+  CardColor, CardItem, CardState, CardType, DeckSort, DeckSource, DeckSummary, Folder, ID, Item, QueueEntry, Rating, Settings, Source, StudyContent,
 } from '@bnki/shared';
 
 export class ApiError extends Error {
@@ -67,6 +67,10 @@ export interface ItemCreateBody {
   hint?: string;
   back?: string;
   color?: CardColor;
+  sourceUrl?: string | null;
+  sourceTitle?: string | null;
+  sourceId?: ID | null;
+  sourceRef?: string | null;
 }
 
 export interface ItemPatch {
@@ -78,6 +82,10 @@ export interface ItemPatch {
   hint?: string;
   back?: string;
   color?: CardColor;
+  sourceUrl?: string | null;
+  sourceTitle?: string | null;
+  sourceId?: ID | null;
+  sourceRef?: string | null;
 }
 
 export interface SessionResult {
@@ -147,6 +155,7 @@ export const api = {
     emptyTrash: () => request<{ ok: true }>('DELETE', '/api/trash'),
     duplicate: (id: ID) => request<DeckSummary>('POST', `/api/decks/${id}/duplicate`),
     resetProgress: (id: ID) => request<{ ok: true }>('POST', `/api/decks/${id}/reset-progress`),
+    sources: (id: ID) => request<DeckSource[]>('GET', `/api/decks/${id}/sources`),
   },
   items: {
     list: (deckId: ID) => request<Item[]>('GET', `/api/decks/${deckId}/items`),
@@ -195,6 +204,9 @@ export const api = {
   },
   /** 全局搜索卡片内容（contracts 3.10）。 */
   search: (q: string, limit?: number) => request<SearchHit[]>('GET', `/api/search${qs({ q, limit })}`),
+  sources: {
+    update: (id: ID, patch: { title?: string; url?: string }) => request<Source>('PATCH', `/api/sources/${id}`, patch),
+  },
   backups: {
     list: () => request<{ name: string; createdAt: number; size: number }[]>('GET', '/api/backups'),
     create: () => request<{ name: string }>('POST', '/api/backup'),

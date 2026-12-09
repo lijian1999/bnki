@@ -17,6 +17,7 @@ import {
   type CapturedImage,
 } from '../import/chatgpt';
 import type { DilWidgetPayload } from '@bnki/shared';
+import { cleanSourceUrl } from '@bnki/shared';
 
 interface ImportRow { section: string | null; front: string; back: string }
 interface MdStep { type: 'section' | 'card'; level?: number; title?: string; front?: string }
@@ -108,6 +109,8 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
       images?: CapturedImage[];
       messageIds?: string[];
       sectionId?: string | null;
+      url?: string;
+      title?: string;
     };
     const { deckId, source = 'json', conversation, images = [], messageIds, sectionId } = body;
     if (!deckId) throw badRequest('deckId 必填');
@@ -147,6 +150,11 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
 
     const conv = conversation as Record<string, unknown>;
     const conversationId = String(conv.conversation_id ?? conv.id ?? '');
+    // 来源链接与标题：优先请求体，其次对话标题，最后默认值。
+    const rawUrl = typeof body.url === 'string' && body.url.trim() ? cleanSourceUrl(body.url) : '';
+    const rawTitle = typeof body.title === 'string' && body.title.trim()
+      ? body.title.trim()
+      : (typeof conv.title === 'string' && conv.title.trim() ? conv.title.trim() : 'ChatGPT 对话');
     const messages = messageIds === undefined
       ? selectAssistantMessages(conv)
       : selectConversationMessages(conv, messageIds);
@@ -160,15 +168,24 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     const existing: Record<string, string | CardMeta> = { ...(prevMeta?.cards ?? {}) };
 
     // 预判哪些消息已有存活卡片，其余算新建，用来计算插入位置。
-    const aliveCards = new Map<string, { cardId: string; front: string }>();
+    const aliveCards = new Map<
+      string,
+      { cardId: string; front: string; sourceId: string | null; sourceRef: string | null }
+    >();
     for (const msg of messages) {
       const entry = existing[msg.id];
       const cardId = typeof entry === 'string' ? entry : entry?.cardId;
       if (!cardId) continue;
       const row = ctx.db.prepare(
-        `SELECT id, front FROM items WHERE id = ? AND deck_id = ? AND kind = 'card' AND deleted_at IS NULL`,
-      ).get(cardId, deckId) as { id: string; front: string } | undefined;
-      if (row) aliveCards.set(msg.id, { cardId: row.id, front: row.front });
+        `SELECT id, front, source_id, source_ref FROM items
+         WHERE id = ? AND deck_id = ? AND kind = 'card' AND deleted_at IS NULL`,
+      ).get(cardId, deckId) as
+        { id: string; front: string; source_id: string | null; source_ref: string | null } | undefined;
+      if (row) {
+        aliveCards.set(msg.id, {
+          cardId: row.id, front: row.front, sourceId: row.source_id, sourceRef: row.source_ref,
+        });
+      }
     }
     const newCount = messages.filter((m) => !aliveCards.has(m.id)).length;
     const positions = computeInsertPositions(ctx, deckId, targetSectionId, newCount);
@@ -183,6 +200,35 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     const reports: (CardReport & { messageId: string })[] = [];
 
     ctx.db.transaction(() => {
+      // 来源 upsert：同一对话始终复用一条 sources 记录。
+      let sourceId: string | null = null;
+      if (conversationId) {
+        const existingSource = ctx.db.prepare(
+          "SELECT id, url, title FROM sources WHERE kind = 'chatgpt' AND external_id = ?",
+        ).get(conversationId) as { id: string; url: string; title: string } | undefined;
+        if (existingSource) {
+          sourceId = existingSource.id;
+          const sets: string[] = [];
+          const vals: unknown[] = [];
+          if (rawUrl && rawUrl !== existingSource.url) {
+            sets.push('url = ?');
+            vals.push(rawUrl);
+          }
+          if (rawTitle !== 'ChatGPT 对话' && rawTitle !== existingSource.title) {
+            sets.push('title = ?');
+            vals.push(rawTitle);
+          }
+          sets.push('updated_at = ?');
+          vals.push(now);
+          ctx.db.prepare(`UPDATE sources SET ${sets.join(', ')} WHERE id = ?`).run(...vals, sourceId);
+        } else {
+          sourceId = newId();
+          ctx.db.prepare(
+            `INSERT INTO sources (id, kind, external_id, url, title, created_at, updated_at)
+             VALUES (?, 'chatgpt', ?, ?, ?, ?, ?)`,
+          ).run(sourceId, conversationId, rawUrl || `https://chatgpt.com/c/${conversationId}`, rawTitle, now, now);
+        }
+      }
       for (const msg of messages) {
         const isUser = msg.role === 'user';
         let markdown: string;
@@ -219,12 +265,19 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
             existing[msg.id] = { cardId: alive.cardId, frontHash: storedHash ?? hash };
             skipped++;
           }
+          // 已存活的卡片同样关联来源，不碰 front，不影响编辑保护。
+          if (sourceId && (alive.sourceId !== sourceId || alive.sourceRef !== msg.id)) {
+            ctx.db.prepare('UPDATE items SET source_id = ?, source_ref = ? WHERE id = ?')
+              .run(sourceId, msg.id, alive.cardId);
+          }
           continue;
         }
         const id = newId();
         const pos = positions[newIdx++];
-        ctx.db.prepare(`INSERT INTO items (id, deck_id, kind, position, card_type, front, hint, back, created_at, updated_at)
-          VALUES (?, ?, 'card', ?, 'note', ?, '', '', ?, ?)`).run(id, deckId, pos, markdown, now, now);
+        ctx.db.prepare(`INSERT INTO items (id, deck_id, kind, position, card_type, front, hint, back, created_at, updated_at,
+            source_id, source_ref)
+          VALUES (?, ?, 'card', ?, 'note', ?, '', '', ?, ?, ?, ?)`)
+          .run(id, deckId, pos, markdown, now, now, sourceId, sourceId ? msg.id : null);
         ctx.db.prepare('INSERT INTO edit_logs (card_id, action, at) VALUES (?, ?, ?)').run(id, 'create', now);
         existing[msg.id] = { cardId: id, frontHash: hash };
         created++;

@@ -20,7 +20,7 @@ import {
 } from '@bnki/shared';
 import { renderMarkdown } from '@bnki/shared/markdown';
 import { api } from '../api';
-import { invalidateDeck, useDecks, useDeck, useItems, useSaveSettings, useSettings } from '../queries';
+import { invalidateDeck, useDecks, useDeck, useDeckSources, useItems, useSaveSettings, useSettings } from '../queries';
 import { canSpeak, ttsText, utter } from '../tts';
 import { openMenu } from '../ui/menu';
 import { dismissToast, toast } from '../ui/toast';
@@ -30,6 +30,8 @@ import { fmtDate } from '../format';
 import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionAncestors, sectionPaths, visibleIds, type Anchor } from '../deck/model';
 import { clipRect, edgeScrollSpeed, hitIds, rectFrom, type Rect } from '../deck/marquee';
 import { deckMenu, type DeckActions } from '../deck/menus';
+import SourcesPopover, { sourceLabel } from '../deck/SourcesPopover';
+import { ExternalSourceIcon, SourcesListIcon, openCardSource, sourceTooltip } from '../ui/SourceIcon';
 import FloatToolbar from '../deck/FloatToolbar';
 import '../styles/deck.css';
 
@@ -152,11 +154,14 @@ export default function DeckPage() {
   const deck = deckQ.data;
   const itemsQ = useItems(deckId);
   const items = itemsQ.data ?? [];
+  const sources = useDeckSources(deckId).data ?? [];
   const settings = useSettings().data ?? DEFAULT_SETTINGS;
   const allDecks = useDecks({}).data ?? [];
 
   const [q, setQ] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [sourceFilterId, setSourceFilterId] = useState<ID | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<ID | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
@@ -190,7 +195,19 @@ export default function DeckPage() {
   const dragUndoRef = useRef<{ ids: ID[]; prevId: ID | null } | null>(null);
 
   const disp = dispOf(deck);
-  const rows = useMemo(() => buildRows(items, q), [items, q]);
+  // 按来源筛选时只留匹配的卡片；目录行保留，空目录在下面过滤掉
+  const shownItems = useMemo(
+    () => (sourceFilterId ? items.filter((x) => (x.kind === 'card' ? x.source?.id === sourceFilterId : true)) : items),
+    [items, sourceFilterId],
+  );
+  const rows = useMemo(() => {
+    const built = buildRows(shownItems, q);
+    return sourceFilterId ? built.filter((r) => r.kind === 'cards' || r.count > 0) : built;
+  }, [shownItems, q, sourceFilterId]);
+  const filterSource = sourceFilterId ? sources.find((s) => s.id === sourceFilterId) : undefined;
+  const filterCount = sourceFilterId
+    ? items.filter((x) => x.kind === 'card' && x.source?.id === sourceFilterId).length
+    : 0;
   const resolved = deck ? resolveStudyCfg(deck.studyCfg, settings) : null;
   const sc = resolved ? schedCfgFor(settings, resolved) : null;
   const liveTitle = titleDraft ?? deck?.title ?? '';
@@ -212,6 +229,8 @@ export default function DeckPage() {
     setSel(new Set());
     setRenaming(null);
     setTitleDraft(null);
+    setSourceFilterId(null);
+    setSourcesOpen(false);
     anchorRef.current = null;
     focusedTitleRef.current = false;
     return () => {
@@ -1135,6 +1154,20 @@ export default function DeckPage() {
       onDrop={onItemDrop(c.id, true)}
     >
       <div className="md" dangerouslySetInnerHTML={{ __html: cardBodyHtml(c, disp) }} />
+      {c.source ? (
+        <button
+          className="mini-card-source"
+          title={sourceTooltip(c.source)}
+          aria-label={sourceTooltip(c.source)}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            openCardSource(c.source!);
+          }}
+        >
+          <ExternalSourceIcon />
+        </button>
+      ) : null}
       {c.state?.mastered ? (
         <span className="state-dot">已掌握</span>
       ) : sc && c.state && isDue(c.state, sc, Date.now()) ? (
@@ -1186,6 +1219,27 @@ export default function DeckPage() {
           >
             ⌕
           </button>
+        )}
+        {sources.length > 0 && (
+          <div className="sources-anchor">
+            <button
+              className={`icon-btn sources-trigger${sourcesOpen || sourceFilterId ? ' on' : ''}`}
+              title="关联对话"
+              onClick={() => setSourcesOpen((v) => !v)}
+            >
+              <SourcesListIcon />
+              <span className="sources-badge">{sources.length}</span>
+            </button>
+            {sourcesOpen && (
+              <SourcesPopover
+                deckId={deckId}
+                sources={sources}
+                filterId={sourceFilterId}
+                onFilter={setSourceFilterId}
+                onClose={() => setSourcesOpen(false)}
+              />
+            )}
+          </div>
         )}
         <button
           className="icon-btn"
@@ -1286,6 +1340,24 @@ export default function DeckPage() {
                   {planText}
                 </span>
               </div>
+            </div>
+          )}
+          {sourceFilterId && (
+            <div className="source-filter-bar">
+              <span>
+                正在筛选对话：{filterSource ? sourceLabel(filterSource) : '来源已删除'}（{filterCount} 张卡）
+              </span>
+              {filterSource && (
+                <button
+                  className="btn sm ghost"
+                  onClick={() => window.open(filterSource.url, '_blank', 'noopener,noreferrer')}
+                >
+                  打开对话 ↗
+                </button>
+              )}
+              <button className="btn sm ghost" onClick={() => setSourceFilterId(null)}>
+                清除筛选
+              </button>
             </div>
           )}
           {items.length === 0 ? (

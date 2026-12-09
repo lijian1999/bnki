@@ -7,6 +7,7 @@ import {
   filterMessages,
   selectRangeBetween,
   computeSelectionSummary,
+  stripJumpMessageParam,
 } from './lib.js';
 
 const BNKI_BASE = 'http://localhost:18420';
@@ -21,6 +22,8 @@ const state = {
   tabUrl: '',
   conversationId: null,
   conversation: null,
+  conversationUrl: null,
+  conversationTitle: null,
   title: '',
   guideError: '',
   folders: [],
@@ -218,6 +221,8 @@ async function refreshSession() {
   state.guideError = '';
   state.conversation = null;
   state.conversationId = null;
+  state.conversationUrl = null;
+  state.conversationTitle = null;
   state.messages = [];
   if (!isChatGptUrl(state.tabUrl)) {
     renderViews();
@@ -232,6 +237,8 @@ async function refreshSession() {
     }
     state.conversationId = response.conversationId;
     state.conversation = response.conversation;
+    state.conversationUrl = stripJumpMessageParam(response.url || '') || null;
+    state.conversationTitle = (response.title || '').trim() || null;
     state.title = response.title || 'ChatGPT 会话';
     state.messages = extractConversationMessages(response.conversation);
   } catch (error) {
@@ -720,16 +727,19 @@ async function runSave() {
 
   showProgress(`2/3 正在写入「${destName}」…`, 70);
   try {
+    const payload = {
+      deckId: state.deckId,
+      source: 'json',
+      conversation: state.conversation,
+      images,
+      messageIds: selected.map((m) => m.id),
+      sectionId: state.sectionId,
+    };
+    if (state.conversationUrl) payload.url = state.conversationUrl;
+    if (state.conversationTitle) payload.title = state.conversationTitle;
     const response = await api('/api/import/chatgpt', {
       method: 'POST',
-      body: JSON.stringify({
-        deckId: state.deckId,
-        source: 'json',
-        conversation: state.conversation,
-        images,
-        messageIds: selected.map((m) => m.id),
-        sectionId: state.sectionId,
-      }),
+      body: JSON.stringify(payload),
     });
     showProgress('3/3 正在刷新同步状态与目录…', 100);
     await Promise.all([loadLibrary(), loadDeckContext()]);

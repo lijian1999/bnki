@@ -44,6 +44,8 @@ interface EdState {
   showHint: boolean;
   src: Partial<Record<FieldKey, boolean>>;
   help: boolean;
+  /** 卡片来源链接（空串 = 没有来源）。 */
+  sourceUrl: string;
   /** 新建时插在哪一项后面（undefined = 末尾，null = 最前面）。 */
   afterId?: ID | null;
   /** 每次清空字段加一，用来重挂字段。 */
@@ -65,6 +67,8 @@ interface CardBody {
   front: string;
   hint: string;
   back: string;
+  /** 来源链接；null = 清空来源。 */
+  sourceUrl: string | null;
 }
 
 function init(target: EditorTarget, card: CardItem | null, s: Settings): EdState {
@@ -75,6 +79,7 @@ function init(target: EditorTarget, card: CardItem | null, s: Settings): EdState
     showHint: !!(card && card.hint),
     src: {},
     help: false,
+    sourceUrl: card?.source?.url ?? '',
     afterId: target.afterId,
     resetSeq: 0,
   };
@@ -134,7 +139,14 @@ function EditorBody(props: {
   // 最近一次存下的内容，没变就不发请求（编辑已有卡片时从卡片原样算起）
   const lastSaved = useRef(
     card
-      ? JSON.stringify({ cardType: card.cardType, color: card.color, front: card.front, hint: card.hint ?? '', back: card.back ?? '' })
+      ? JSON.stringify({
+          cardType: card.cardType,
+          color: card.color,
+          front: card.front,
+          hint: card.hint ?? '',
+          back: card.back ?? '',
+          sourceUrl: card.source?.url ?? null,
+        })
       : '',
   );
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -327,6 +339,7 @@ function EditorBody(props: {
       front: cur.front,
       hint: st.type === 'qa' ? cur.hint : '',
       back: st.type === 'note' ? '' : cur.back,
+      sourceUrl: st.sourceUrl.trim() || null,
     };
     return { body, empty: !body.front.trim() && !body.back.trim(), afterId: st.afterId };
   }
@@ -442,7 +455,7 @@ function EditorBody(props: {
     autoCreated.current = false;
     lastSaved.current = '';
     setSaveState('idle');
-    props.setEd((s) => ({ ...s, afterId: id, md: { front: '', hint: '', back: '' }, resetSeq: s.resetSeq + 1 }));
+    props.setEd((s) => ({ ...s, afterId: id, md: { front: '', hint: '', back: '' }, sourceUrl: '', resetSeq: s.resetSeq + 1 }));
     toast('已保存，继续新建下一张');
     focusFirst();
   }
@@ -749,6 +762,35 @@ function EditorBody(props: {
             </Fragment>
           ))
         )}
+      </div>
+      <div className="editor-source-row">
+        <span className="editor-source-label">来源链接</span>
+        <input
+          className="text-input"
+          value={st.sourceUrl}
+          placeholder={card?.source ? undefined : '粘贴来源链接（如 ChatGPT 对话链接，可选）'}
+          onChange={(e) => {
+            props.setEd((s) => ({ ...s, sourceUrl: e.target.value }));
+            scheduleSave();
+          }}
+        />
+        {card?.source?.title ? (
+          <span className="editor-source-title" title={card.source.title}>
+            {card.source.title}
+          </span>
+        ) : null}
+        {st.sourceUrl ? (
+          <button
+            className="icon-btn"
+            title="清空来源链接"
+            onClick={() => {
+              props.setEd((s) => ({ ...s, sourceUrl: '' }));
+              scheduleSave();
+            }}
+          >
+            ×
+          </button>
+        ) : null}
       </div>
       <div className="editor-foot">
         <span className="tip">⌘E 挖空 · ⌥↩ 切换正反面 · ⌘↩ 完成 · Esc 保存并关闭</span>

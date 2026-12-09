@@ -1,12 +1,13 @@
 // 卡片集、分类、目录和卡片的 HTTP 接口（contracts §3.1–3.3）。
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
-  CARD_COLORS, isDue, isNew, resolveStudyCfg, schedCfgFor,
-  type CardState, type Deck, type DeckCounts, type DeckSort, type DeckSummary, type Settings,
+  CARD_COLORS, cleanSourceUrl, isDue, isNew, parseChatgptConversationId, resolveStudyCfg, schedCfgFor,
+  type CardState, type Deck, type DeckCounts, type DeckSort, type DeckSource, type DeckSummary,
+  type Settings, type Source,
 } from '@bnki/shared';
 import type { Ctx } from '../app';
 import { getSettings } from '../settings';
-import { ITEM_COLUMNS, rowToDeck, rowToFolder, rowToItem, rowToState } from '../mappers';
+import { ITEM_COLUMNS, rowToDeck, rowToFolder, rowToItem, rowToSource, rowToState } from '../mappers';
 import { badRequest, newId, notFound } from '../util';
 
 type Obj = Record<string, unknown>;
@@ -20,6 +21,11 @@ type ItemRow = {
   id: string; deck_id: string; kind: string; position: number; level: number | null; title: string | null;
   collapsed: number | null; card_type: string | null; front: string | null; hint: string | null;
   back: string | null; color: string | null; created_at: number; updated_at: number; deleted_at: number | null;
+  source_id: string | null; source_ref: string | null;
+};
+type SourceRow = {
+  id: string; kind: string; external_id: string | null; url: string; title: string;
+  created_at: number; updated_at: number;
 };
 
 const COLORS = new Set<string>(CARD_COLORS.map((c) => c.key));
@@ -121,6 +127,70 @@ function getItemRow(ctx: Ctx, id: string): ItemRow {
   return row;
 }
 
+/** 未删除的卡片集（来源接口要求已删除的卡片集按不存在处理）。 */
+function getLiveDeckRow(ctx: Ctx, id: string): DeckRow {
+  const row = getDeckRow(ctx, id);
+  if (row.deleted_at !== null) throw notFound('卡片集不存在');
+  return row;
+}
+
+/** 可选字符串字段：undefined = 没传（不修改），null = 显式清空。 */
+function optStr(b: Obj, key: string): string | null | undefined {
+  if (!has(b, key)) return undefined;
+  const v = b[key];
+  if (v === null) return null;
+  if (typeof v !== 'string') throw badRequest(`${key} 必须是字符串`);
+  return v;
+}
+
+interface SourceInput {
+  sourceUrl?: string | null;
+  sourceTitle?: string | null;
+  sourceId?: string | null;
+}
+
+/** 解析卡片来源：undefined = 本次不修改；null = 清空；字符串 = 复用或新建的 sources.id。 */
+function resolveSourceId(db: import('../db').DB, now: number, input: SourceInput): string | null | undefined {
+  const { sourceUrl, sourceTitle, sourceId } = input;
+  if (sourceUrl === undefined && sourceId === undefined) return undefined;
+  if (typeof sourceId === 'string' && sourceId) {
+    if (!db.prepare('SELECT 1 AS x FROM sources WHERE id = ?').get(sourceId)) throw badRequest('来源不存在');
+    return sourceId;
+  }
+  if (sourceId === null || sourceId === '') return null;
+  if (sourceUrl === undefined || sourceUrl === null || sourceUrl.trim() === '') return null;
+  const url = cleanSourceUrl(sourceUrl);
+  if (!url) return null;
+  const title = typeof sourceTitle === 'string' ? sourceTitle.trim() : '';
+  const cid = parseChatgptConversationId(url);
+  if (cid) {
+    const existing = db.prepare("SELECT id FROM sources WHERE kind = 'chatgpt' AND external_id = ?").get(cid) as
+      { id: string } | undefined;
+    if (existing) {
+      if (title) db.prepare('UPDATE sources SET title = ?, updated_at = ? WHERE id = ?').run(title, now, existing.id);
+      return existing.id;
+    }
+    const id = newId();
+    db.prepare(
+      `INSERT INTO sources (id, kind, external_id, url, title, created_at, updated_at)
+       VALUES (?, 'chatgpt', ?, ?, ?, ?, ?)`,
+    ).run(id, cid, url, title || 'ChatGPT 对话', now, now);
+    return id;
+  }
+  const existing = db.prepare("SELECT id FROM sources WHERE kind = 'url' AND url = ?").get(url) as
+    { id: string } | undefined;
+  if (existing) {
+    if (title) db.prepare('UPDATE sources SET title = ?, updated_at = ? WHERE id = ?').run(title, now, existing.id);
+    return existing.id;
+  }
+  const id = newId();
+  db.prepare(
+    `INSERT INTO sources (id, kind, external_id, url, title, created_at, updated_at)
+     VALUES (?, 'url', NULL, ?, ?, ?, ?)`,
+  ).run(id, url, title, now, now);
+  return id;
+}
+
 /** 卡片集里未删除的条目（按 position 升序），只取定位需要的字段。 */
 function visibleItems(ctx: Ctx, deckId: string): { id: string; position: number }[] {
   return ctx.db.prepare(
@@ -131,7 +201,8 @@ function visibleItems(ctx: Ctx, deckId: string): { id: string; position: number 
 /** 带学习状态的条目（contracts §2 的 LEFT JOIN）。 */
 function itemOf(ctx: Ctx, id: string) {
   const row = ctx.db
-    .prepare(`SELECT ${ITEM_COLUMNS} FROM items i LEFT JOIN card_states s ON s.card_id = i.id WHERE i.id = ?`)
+    .prepare(`SELECT ${ITEM_COLUMNS} FROM items i LEFT JOIN card_states s ON s.card_id = i.id
+      LEFT JOIN sources src ON src.id = i.source_id WHERE i.id = ?`)
     .get(id) as Record<string, unknown> | undefined;
   if (!row) throw notFound('条目不存在');
   return rowToItem(row);
@@ -335,6 +406,26 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     return deckSummary(ctx, getDeckRow(ctx, idOf(req)), settings);
   });
 
+  // 卡片集关联来源列表（contracts §8.3）：未删除卡片关联的来源 + 卡片数 + 最近同步时间。
+  app.get('/api/decks/:id/sources', async (req) => {
+    const deck = getLiveDeckRow(ctx, idOf(req));
+    const rows = ctx.db.prepare(
+      `SELECT src.*, COUNT(i.id) AS card_count
+       FROM items i JOIN sources src ON src.id = i.source_id
+       WHERE i.deck_id = ? AND i.kind = 'card' AND i.deleted_at IS NULL AND i.source_id IS NOT NULL
+       GROUP BY src.id ORDER BY src.updated_at DESC, src.id ASC`,
+    ).all(deck.id) as (SourceRow & { card_count: number })[];
+    const displayCfg = rowToDeck(deck).displayCfg as Record<string, unknown>;
+    const imports = displayCfg.chatgptImports && typeof displayCfg.chatgptImports === 'object'
+      ? (displayCfg.chatgptImports as Record<string, { lastSyncedAt?: number | null }>)
+      : {};
+    return rows.map((r): DeckSource => {
+      const source = rowToSource(r);
+      const meta = source.kind === 'chatgpt' && source.externalId ? imports[source.externalId] : undefined;
+      return { ...source, cardCount: r.card_count, lastSyncedAt: meta?.lastSyncedAt ?? null };
+    });
+  });
+
   app.post('/api/decks', async (req) => {
     const b = bodyOf(req);
     let title = DEFAULT_TITLE;
@@ -506,6 +597,7 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     const row = getDeckRow(ctx, idOf(req));
     const rows = ctx.db.prepare(
       `SELECT ${ITEM_COLUMNS} FROM items i LEFT JOIN card_states s ON s.card_id = i.id
+       LEFT JOIN sources src ON src.id = i.source_id
        WHERE i.deck_id = ? AND i.deleted_at IS NULL ORDER BY i.position, i.id`,
     ).all(row.id) as Record<string, unknown>[];
     return rows.map(rowToItem);
@@ -544,10 +636,18 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
          VALUES (?,?,?,?,?,?,0,?,?)`,
       ).run(id, deckId, kind, position, level, title, now, now);
     } else {
+      const resolved = resolveSourceId(ctx.db, now, {
+        sourceUrl: optStr(b, 'sourceUrl'),
+        sourceTitle: optStr(b, 'sourceTitle'),
+        sourceId: optStr(b, 'sourceId'),
+      });
+      const sourceId = resolved ?? null;
+      const sourceRef = sourceId ? optStr(b, 'sourceRef') ?? null : null;
       ctx.db.prepare(
-        `INSERT INTO items (id, deck_id, kind, position, card_type, front, hint, back, color, created_at, updated_at)
-         VALUES (?,?, 'card', ?,?,?,?,?,?,?,?)`,
-      ).run(id, deckId, position, cardType, front, hint, back, color, now, now);
+        `INSERT INTO items (id, deck_id, kind, position, card_type, front, hint, back, color, created_at, updated_at,
+          source_id, source_ref)
+         VALUES (?,?, 'card', ?,?,?,?,?,?,?,?,?,?)`,
+      ).run(id, deckId, position, cardType, front, hint, back, color, now, now, sourceId, sourceRef);
       logEdit(ctx, id, 'create');
     }
     touchDeck(ctx, deckId);
@@ -585,8 +685,33 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
       const c = wantColor(b.color);
       if (c !== (row.color ?? 'default')) set.color = c;
     }
+    // 来源：sourceUrl / sourceId 决定来源本身，sourceRef 是来源内的定位锚点。
+    const refIn = optStr(b, 'sourceRef');
+    let sourceDirty = false;
+    if (row.kind === 'card') {
+      const resolved = resolveSourceId(ctx.db, ctx.now(), {
+        sourceUrl: optStr(b, 'sourceUrl'),
+        sourceTitle: optStr(b, 'sourceTitle'),
+        sourceId: optStr(b, 'sourceId'),
+      });
+      if (resolved !== undefined) {
+        set.source_id = resolved;
+        sourceDirty = true;
+        if (resolved === null) {
+          set.source_ref = null;
+        } else if (refIn !== undefined) {
+          set.source_ref = refIn;
+        } else if (resolved !== row.source_id) {
+          // 换了来源又没显式给锚点：旧锚点不再适用
+          set.source_ref = null;
+        }
+      } else if (refIn !== undefined) {
+        set.source_ref = refIn;
+        sourceDirty = true;
+      }
+    }
     const keys = ['title', 'level', 'collapsed', 'cardType', 'front', 'hint', 'back', 'color'];
-    const dirty = keys.some((k) => has(b, k));
+    const dirty = keys.some((k) => has(b, k)) || sourceDirty;
     const onlyCollapsed = has(b, 'collapsed') && !keys.filter((k) => k !== 'collapsed').some((k) => has(b, k));
     if (content && !recentlyUpdated(ctx, row.id)) logEdit(ctx, row.id, 'update');
     if (dirty && !onlyCollapsed) {
@@ -665,12 +790,50 @@ export default async function register(app: FastifyInstance, ctx: Ctx): Promise<
     const now = ctx.now();
     ctx.db.prepare(
       `INSERT INTO items (id, deck_id, kind, position, level, title, collapsed, card_type, front, hint, back,
-        color, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        color, created_at, updated_at, source_id, source_ref)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(id, row.deck_id, row.kind, position, row.level, row.title, row.collapsed ?? 0, row.card_type, row.front,
-      row.hint, row.back, row.color ?? 'default', now, now);
+      row.hint, row.back, row.color ?? 'default', now, now, row.source_id, row.source_ref);
     if (row.kind === 'card') logEdit(ctx, id, 'create');
     touchDeck(ctx, row.deck_id);
     return itemOf(ctx, id);
+  });
+
+  // 修改来源（contracts §8.3）：标题 trim 后保存，链接经 cleanSourceUrl 后不能为空。
+  app.patch('/api/sources/:id', async (req) => {
+    const id = idOf(req);
+    const row = ctx.db.prepare('SELECT * FROM sources WHERE id = ?').get(id) as SourceRow | undefined;
+    if (!row) throw notFound('来源不存在');
+    const b = bodyOf(req);
+    const set: Obj = {};
+    if (has(b, 'url')) {
+      const raw = b.url;
+      if (typeof raw !== 'string') throw badRequest('链接不能为空');
+      const url = cleanSourceUrl(raw);
+      if (!url) throw badRequest('链接不能为空');
+      set.url = url;
+      // 新的 ChatGPT 对话链接：不与其他来源冲突时同步 kind / external_id
+      const cid = parseChatgptConversationId(url);
+      if (cid) {
+        const conflict = ctx.db.prepare(
+          "SELECT 1 AS x FROM sources WHERE kind = 'chatgpt' AND external_id = ? AND id <> ?",
+        ).get(cid, id);
+        if (!conflict) {
+          set.kind = 'chatgpt';
+          set.external_id = cid;
+        }
+      }
+    }
+    if (has(b, 'title')) {
+      const t = b.title;
+      if (typeof t !== 'string') throw badRequest('标题必须是字符串');
+      set.title = t.trim();
+    }
+    set.updated_at = ctx.now();
+    const cols = Object.keys(set);
+    ctx.db.prepare(`UPDATE sources SET ${cols.map((c) => `${c} = @${c}`).join(', ')} WHERE id = @__id`)
+      .run({ ...set, __id: id });
+    const updated = ctx.db.prepare('SELECT * FROM sources WHERE id = ?').get(id) as SourceRow;
+    return rowToSource(updated);
   });
 }

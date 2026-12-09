@@ -283,6 +283,37 @@ describe('卡片编辑器', () => {
   });
 });
 
+describe('来源链接', () => {
+  it('编辑卡片时可以填写来源链接并传给接口', async () => {
+    renderEditor();
+    open({ deckId: 'd1', cardId: 'c1' });
+    await waitFor(() => expect(q('.cloze')).toBeTruthy());
+    const input = q('.editor-source-row input') as HTMLInputElement;
+    expect(input.placeholder).toBe('粘贴来源链接（如 ChatGPT 对话链接，可选）');
+    fireEvent.change(input, { target: { value: 'https://chatgpt.com/c/abc' } });
+    esc();
+    await waitFor(() => expect(useUI.getState().editor).toBeNull());
+    expect(patchBody('/api/items/c1')?.sourceUrl).toBe('https://chatgpt.com/c/abc');
+  });
+
+  it('已有来源时显示链接和标题，清空后传 null', async () => {
+    card = {
+      ...card,
+      source: { id: 's1', kind: 'chatgpt', url: 'https://chatgpt.com/c/abc', title: '进程调度讨论', ref: 'm1' },
+    };
+    renderEditor();
+    open({ deckId: 'd1', cardId: 'c1' });
+    await waitFor(() => expect(q('.cloze')).toBeTruthy());
+    const input = q('.editor-source-row input') as HTMLInputElement;
+    expect(input.value).toBe('https://chatgpt.com/c/abc');
+    expect(q('.editor-source-title')?.textContent).toBe('进程调度讨论');
+    fireEvent.click(screen.getByTitle('清空来源链接'));
+    esc();
+    await waitFor(() => expect(useUI.getState().editor).toBeNull());
+    expect(patchBody('/api/items/c1')?.sourceUrl).toBe(null);
+  });
+});
+
 function sourceValue(): string | undefined {
   return (q('textarea.src') as HTMLTextAreaElement | null)?.value;
 }

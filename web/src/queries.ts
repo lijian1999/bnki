@@ -28,6 +28,15 @@ export function useItems(deckId: ID) {
   return useQuery({ queryKey: ['items', deckId], queryFn: () => api.items.list(deckId), enabled: !!deckId });
 }
 
+/** 卡片集关联来源列表（contracts 8.3）的 query key。 */
+export function deckSources(deckId: ID) {
+  return ['deck-sources', deckId] as const;
+}
+
+export function useDeckSources(deckId: ID) {
+  return useQuery({ queryKey: deckSources(deckId), queryFn: () => api.decks.sources(deckId), enabled: !!deckId });
+}
+
 export function useSettings() {
   return useQuery({ queryKey: ['settings'], queryFn: () => api.settings.get() });
 }
@@ -47,6 +56,7 @@ export function invalidateDeck(qc: QueryClient, deckId?: ID): void {
   if (deckId) {
     qc.invalidateQueries({ queryKey: ['deck', deckId] });
     qc.invalidateQueries({ queryKey: ['items', deckId] });
+    qc.invalidateQueries({ queryKey: deckSources(deckId) });
   }
 }
 

@@ -8,6 +8,8 @@ import {
   filterMessages,
   selectRangeBetween,
   computeSelectionSummary,
+  extractJumpMessageId,
+  stripJumpMessageParam,
 } from './lib.js';
 
 function makeMessage(id, role, text, createTime, metadata = {}, contentType = 'text') {
@@ -258,4 +260,36 @@ test('computeSelectionSummary：底部计数汇总', () => {
     existingCount: 0,
     unsavedTotal: 3,
   });
+});
+
+test('extractJumpMessageId：普通链接无 bnki_msg 返回 null，stripJumpMessageParam 原样返回', () => {
+  const url = 'https://chatgpt.com/c/abc-123';
+  assert.equal(extractJumpMessageId(url), null);
+  assert.equal(stripJumpMessageParam(url), url);
+});
+
+test('extractJumpMessageId：提取 ?bnki_msg=msg-123，清理后无多余 ?', () => {
+  const url = 'https://chatgpt.com/c/abc-123?bnki_msg=msg-123';
+  assert.equal(extractJumpMessageId(url), 'msg-123');
+  const cleaned = stripJumpMessageParam(url);
+  assert.equal(cleaned, 'https://chatgpt.com/c/abc-123');
+  assert.equal(cleaned.includes('?'), false);
+});
+
+test('stripJumpMessageParam：多参数时仅移除 bnki_msg，保留 model 与 #top', () => {
+  const url = 'https://chatgpt.com/c/abc-123?model=gpt-4o&bnki_msg=msg-123#top';
+  assert.equal(extractJumpMessageId(url), 'msg-123');
+  assert.equal(stripJumpMessageParam(url), 'https://chatgpt.com/c/abc-123?model=gpt-4o#top');
+});
+
+test('extractJumpMessageId：空白 bnki_msg 视为不存在', () => {
+  assert.equal(extractJumpMessageId('https://chatgpt.com/c/abc-123?bnki_msg=%20%20'), null);
+});
+
+test('extractJumpMessageId / stripJumpMessageParam：非法 URL 不抛异常', () => {
+  const bad = '这不是一个链接';
+  assert.doesNotThrow(() => extractJumpMessageId(bad));
+  assert.equal(extractJumpMessageId(bad), null);
+  assert.doesNotThrow(() => stripJumpMessageParam(bad));
+  assert.equal(stripJumpMessageParam(bad), bad);
 });

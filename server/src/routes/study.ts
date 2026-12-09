@@ -40,6 +40,7 @@ interface CardRef {
 function findCard(db: import('../db').DB, cardId: unknown): CardRef {
   const row = db.prepare(
     `SELECT ${ITEM_COLUMNS} FROM items i LEFT JOIN card_states s ON s.card_id = i.id
+      LEFT JOIN sources src ON src.id = i.source_id
       WHERE i.id = ? AND i.kind = 'card' AND i.deleted_at IS NULL`,
   ).get(cardId as string) as Record<string, unknown> | undefined;
   if (!row) throw notFound('card');
@@ -60,6 +61,7 @@ function findDeck(db: import('../db').DB, deckId: unknown): Deck {
 function deckItems(db: import('../db').DB, deckId: string) {
   const rows = db.prepare(
     `SELECT ${ITEM_COLUMNS} FROM items i LEFT JOIN card_states s ON s.card_id = i.id
+      LEFT JOIN sources src ON src.id = i.source_id
       WHERE i.deck_id = ? AND i.deleted_at IS NULL ORDER BY i.position`,
   ).all(deckId) as Record<string, unknown>[];
   return rows.map(rowToItem);

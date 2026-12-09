@@ -428,7 +428,8 @@ describe('右上角复制链接与菜单内朗读', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     renderStudy();
     await openViewer(['c2'], 'c2');
-    const copyBtn = screen.getByTitle('复制链接');
+    const copyBtn = screen.getByTitle('复制卡片定位链接');
+    expect(copyBtn.textContent).toBe('⌖');
     fireEvent.click(copyBtn);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/card/c2`));
   });
@@ -441,5 +442,32 @@ describe('右上角复制链接与菜单内朗读', () => {
     const speakItem = await screen.findByText('朗读');
     fireEvent.click(speakItem);
     await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('卡片来源图标', () => {
+  const sourceCard: CardItem = {
+    ...qaCard,
+    source: { id: 's1', kind: 'chatgpt', url: 'https://chatgpt.com/c/conv1', title: '进程调度讨论', ref: 'm1' },
+  };
+
+  it('有来源的卡片右上角渲染外链图标，点击打开带 bnki_msg 的原对话', async () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    itemOverride = [sourceCard];
+    renderStudy();
+    await openViewer(['c2'], 'c2');
+    const btn = document.querySelector('.source-jump-btn') as HTMLElement | null;
+    expect(btn).toBeTruthy();
+    expect(btn!.getAttribute('title')).toBe('打开原对话：进程调度讨论');
+    expect(btn!.getAttribute('aria-label')).toBe('打开原对话：进程调度讨论');
+    fireEvent.click(btn!);
+    expect(open).toHaveBeenCalledWith('https://chatgpt.com/c/conv1?bnki_msg=m1', '_blank', 'noopener,noreferrer');
+  });
+
+  it('无来源时不渲染外链按钮', async () => {
+    renderStudy();
+    await openViewer(['c2'], 'c2');
+    expect(document.querySelector('.source-jump-btn')).toBeNull();
   });
 });

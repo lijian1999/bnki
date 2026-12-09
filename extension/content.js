@@ -323,7 +323,7 @@ async function loadConversation() {
   };
 }
 
-/** 滚动定位并高亮页面里的消息。 */
+/** 滚动定位并高亮页面里的消息：平滑居中、淡蓝背景与蓝色描边，2.5 秒后还原内联样式。 */
 function scrollToMessage(messageId) {
   const id = String(messageId || '');
   if (!id) return { ok: true, found: false };
@@ -336,16 +336,78 @@ function scrollToMessage(messageId) {
   const prevOutline = target.style.outline;
   const prevOffset = target.style.outlineOffset;
   const prevRadius = target.style.borderRadius;
+  const prevBackground = target.style.backgroundColor;
+  const prevTransition = target.style.transition;
+  target.style.transition = 'background-color 0.4s ease, outline-color 0.4s ease';
   target.style.outline = '2px solid #3b82f6';
   target.style.outlineOffset = '4px';
   target.style.borderRadius = '10px';
+  target.style.backgroundColor = 'rgba(59, 130, 246, 0.18)';
   setTimeout(() => {
     target.style.outline = prevOutline;
     target.style.outlineOffset = prevOffset;
     target.style.borderRadius = prevRadius;
-  }, 1200);
+    target.style.backgroundColor = prevBackground;
+    target.style.transition = prevTransition;
+  }, 2500);
   return { ok: true, found: true };
 }
+
+// ---------- 跳转定位 ----------
+
+/** 从当前链接提取 `bnki_msg` 目标消息 id；不存在、空白或非法链接时返回 null。 */
+function jumpMessageId(rawUrl) {
+  try {
+    const value = new URL(rawUrl).searchParams.get('bnki_msg');
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+/** 移除链接中的 `bnki_msg` 参数并保留其他参数与 hash；非法链接原样返回。 */
+function stripJumpParam(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    if (!url.searchParams.has('bnki_msg')) return rawUrl;
+    url.searchParams.delete('bnki_msg');
+    return url.toString();
+  } catch (error) {
+    return rawUrl;
+  }
+}
+
+let lastJumpHref = '';
+
+/** 等待目标消息挂载（每 250ms 一次、最长 15 秒），定位高亮后清理 URL 参数。 */
+async function handleJumpMessage() {
+  const href = location.href;
+  const messageId = jumpMessageId(href);
+  if (!messageId || href === lastJumpHref) return;
+  lastJumpHref = href;
+  const cleanedUrl = stripJumpParam(href);
+  const escaped = CSS.escape(messageId);
+  const deadline = Date.now() + 15000;
+  while (Date.now() <= deadline) {
+    if (document.querySelector(`[data-message-id="${escaped}"]`)) {
+      scrollToMessage(messageId);
+      break;
+    }
+    await sleep(250);
+  }
+  try {
+    history.replaceState(null, '', cleanedUrl);
+  } catch (error) {
+    // 清理失败不影响定位结果
+  }
+}
+
+// 注入时立即检查一次；popstate 与轻量轮询覆盖 Next.js SPA 路由切换。
+handleJumpMessage();
+window.addEventListener('popstate', () => handleJumpMessage());
+setInterval(() => handleJumpMessage(), 500);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== 'object') return false;

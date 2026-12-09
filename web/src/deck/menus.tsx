@@ -5,6 +5,7 @@ import type { DeckPatch, ItemPatch } from '../api';
 import type { MenuItem } from '../ui/menu';
 import { promptDialog } from '../ui/dialogs';
 import { copyCardLink } from '../cardLink';
+import { openCardSource } from '../ui/SourceIcon';
 import { sectionBlock } from './model';
 
 export type DeckDialogKind = 'studySettings' | 'import' | 'export' | 'mindmap' | 'shortcuts' | 'cover' | 'ttsPrefs';
@@ -54,7 +55,10 @@ export function cardMenu(a: DeckActions, it: CardItem): MenuItem[] {
   const secs = sectionsOf(a);
   const mastered = !!it.state?.mastered;
   return [
-    { label: '复制链接', icon: '🔗', onClick: () => copyCardLink(it.id) },
+    { label: '复制卡片定位链接', icon: '⌖', onClick: () => copyCardLink(it.id) },
+    ...(it.source
+      ? [{ label: it.source.kind === 'chatgpt' ? '打开原对话' : '打开来源链接', icon: '↗', onClick: () => openCardSource(it.source!) }]
+      : []),
     { label: '创建副本', icon: '⧉', onClick: () => a.duplicateCard(it.id) },
     {
       label: '移动到指定目录',

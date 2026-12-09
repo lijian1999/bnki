@@ -1,11 +1,23 @@
 // 数据库行 → API 对象（snake_case → camelCase）。
-import type { CardItem, CardState, Deck, Folder, Item, SectionItem } from '@bnki/shared';
+import type { CardItem, CardState, Deck, Folder, Item, SectionItem, Source } from '@bnki/shared';
 
 type Row = Record<string, any>;
 
 const parseJson = (s: unknown) => {
   try { return typeof s === 'string' && s ? JSON.parse(s) : {}; } catch { return {}; }
 };
+
+export function rowToSource(r: Row): Source {
+  return {
+    id: r.id,
+    kind: r.kind === 'chatgpt' ? 'chatgpt' : 'url',
+    externalId: r.external_id ?? null,
+    url: r.url ?? '',
+    title: r.title ?? '',
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
 
 export function rowToFolder(r: Row): Folder {
   return { id: r.id, name: r.name, position: r.position, createdAt: r.created_at };
@@ -62,13 +74,25 @@ export function rowToItem(r: Row): Item {
     cardType: r.card_type ?? 'note', front: r.front ?? '', hint: r.hint ?? '', back: r.back ?? '',
     color: r.color ?? 'default', createdAt: r.created_at, updatedAt: r.updated_at,
     state: rowToState(r),
+    source: r.src_id
+      ? {
+          id: r.src_id,
+          kind: r.src_kind === 'chatgpt' ? 'chatgpt' : 'url',
+          url: r.src_url ?? '',
+          title: r.src_title ?? '',
+          ref: r.source_ref ?? null,
+        }
+      : null,
   };
   return c;
 }
 
-/** 查卡片（含记忆状态）用的 SELECT 片段：SELECT ${ITEM_COLUMNS} FROM items i LEFT JOIN card_states s ON s.card_id = i.id */
+/** 查卡片（含记忆状态与来源）用的 SELECT 片段：
+ *  SELECT ${ITEM_COLUMNS} FROM items i LEFT JOIN card_states s ON s.card_id = i.id
+ *  LEFT JOIN sources src ON src.id = i.source_id */
 export const ITEM_COLUMNS = `i.*, s.state, s.due, s.stability, s.difficulty, s.elapsed_days, s.scheduled_days,
-  s.learning_steps, s.reps, s.lapses, s.last_review, s.mastered`;
+  s.learning_steps, s.reps, s.lapses, s.last_review, s.mastered,
+  src.id AS src_id, src.kind AS src_kind, src.url AS src_url, src.title AS src_title`;
 
 /** CardState → card_states 的 UPSERT。 */
 export function saveState(db: import('./db').DB, cardId: string, st: CardState): void {

@@ -192,6 +192,35 @@ export function selectRangeBetween(messages, idA, idB, currentSelectedIds) {
   return next;
 }
 
+/** 从链接中提取 `bnki_msg` 跳转参数；不存在、空白或非法链接时返回 null。 */
+export function extractJumpMessageId(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch (error) {
+    return null;
+  }
+  const value = url.searchParams.get('bnki_msg');
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+/** 移除链接中的 `bnki_msg` 参数并保留其他参数与 hash；非法链接原样返回。 */
+export function stripJumpMessageParam(rawUrl) {
+  if (typeof rawUrl !== 'string') return rawUrl;
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch (error) {
+    return rawUrl;
+  }
+  if (!url.searchParams.has('bnki_msg')) return rawUrl;
+  url.searchParams.delete('bnki_msg');
+  return url.toString();
+}
+
 /** 底部计数汇总。 */
 export function computeSelectionSummary(messages, selectedIds, savedIds) {
   const list = Array.isArray(messages) ? messages : [];

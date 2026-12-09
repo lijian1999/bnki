@@ -47,3 +47,8 @@
 | 2026-12-05 | t22-chatgpt-incremental-api（增量状态查询、按 `messageIds` 导入含用户消息、指定 `sectionId` 插入目录末尾、多会话映射） | 后端接口 | low (mlx-serve-local DeepSeek-V4.1-Flash-3.0bpw) | DONE，小修后通过 | 17 轮 / 6.4 分 / 21530 tok；378 行测试一次全过。验收修 2 处细节：显式传 `sectionId: null` 时更新 `lastSectionId` 为 null；跳过编辑保护卡片时保留原 `frontHash` |
 | 2026-12-05 | t23-chrome-extension（Manifest V3 Chrome 原生侧边栏扩展 + 纯逻辑单测） | Chrome 扩展 | low (mlx-serve-local DeepSeek-V4.1-Flash-3.0bpw) | DONE，小修后通过 | 29 轮 / 11.0 分 / 46949 tok；13 条 `node:test` 全过、零构建。验收修 3 处真实运行边界：`sectionFooter` 点击加 `stopPropagation` 防内联新建目录表单被外部点击瞬间关闭；`background.js` 仅对活动标签页广播更新且同会话不冲勾选；已挂载快速截图路径也补上 `Reveal-` 可见样式 |
 | 2026-12-05 | Chrome 侧边栏增量导入批次小结 | - | - | - | 编排者侧合计 309.7 万 token（缓存读 96%）、平均上下文 19.4 万；读代码和文档占 43.0%、探查占 16.4%、派工等待占 15.4%。`mlx-serve-local` 的 `DeepSeek-V4.1-Flash-3.0bpw` 两路并行 11 分钟全部 `DONE`，代码工整度高 |
+| 2026-12-09 | 来源关联接口约定（`contracts.md` §8）与共享工具（`shared/src/source.ts`、`types.ts`） | 编排者直接改 | - | 完成 | 先定好 `sources` 表、接口与 `buildSourceJumpUrl` / `parseChatgptConversationId` 纯函数 |
+| 2026-12-09 | t26-sources-web（来源纯图标重设计、消除 `🔗` 冲突、关联对话浮层与筛选、编辑器来源行） | 前端页面 | low (dsh mlx-serve-local) | DONE，一次过 | 74 轮 / 8.1 分 / 35885 tok；255 项前端测试 + `vite build` 全部一次通过 |
+| 2026-12-09 | t24-sources-server（`sources` 表、老数据幂等回填、导入绑定、来源查询与编辑接口） | 后端接口 | low (dsh mlx-serve-local) | DONE，一次过 | 59 轮 / 8.0 分 / 38532 tok；173 项后端测试全部一次通过 |
+| 2026-12-09 | t25-sources-extension（导入上传 `url`/`title`、`?bnki_msg=` 自动滚到对应回答并高亮） | Chrome 扩展 | low (dsh mlx-serve-local) | DONE，一次过 | 21 轮 / 1.9 分 / 8757 tok；18 项扩展单测与语法检查一次通过 |
+| 2026-12-09 | 卡片来源与关联对话批次小结 | - | - | - | 三项任务全部由本机 `dsh`（`DeepSeek-V4.1-Flash-3.0bpw`）依次完成并一次通过，全量 495 项 Vitest + 18 项扩展单测 + 3 包 `tsc` + `vite build` 全绿；发现本机 `dsh` 同时并发启动会立即 0 轮退出，按顺序依次跑最稳 |

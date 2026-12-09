@@ -17,6 +17,7 @@ import { WidgetRichText } from '../ui/WidgetRichText';
 import { fmtMDHM } from '../format';
 import { canSpeak, hideClozes, ttsText, utter } from '../tts';
 import { copyCardLink } from '../cardLink';
+import { ExternalSourceIcon, openCardSource, sourceTooltip } from '../ui/SourceIcon';
 import { customTimeMenu, studyMenu, type StudyOps } from './studyMenus';
 import { errText } from './util';
 import StudyIntro from './StudyIntro';
@@ -607,8 +608,18 @@ function StudyView(props: { target: StudyTarget }): JSX.Element | null {
                 <span className="title">
                   {label}（{pos.idx + 1}/{pos.queue.length}）· {CARD_TYPE_NAMES[card.cardType]}
                 </span>
-                <span style={{ width: 100, display: 'flex', justifyContent: 'flex-end' }}>
-                  <button className="icon-btn" onClick={() => copyCardLink(card.id)} title="复制链接">🔗</button>
+                <span style={{ minWidth: 120, display: 'flex', justifyContent: 'flex-end' }}>
+                  {card.source ? (
+                    <button
+                      className="icon-btn source-jump-btn"
+                      onClick={() => openCardSource(card.source!)}
+                      title={sourceTooltip(card.source)}
+                      aria-label={sourceTooltip(card.source)}
+                    >
+                      <ExternalSourceIcon />
+                    </button>
+                  ) : null}
+                  <button className="icon-btn" onClick={() => copyCardLink(card.id)} title="复制卡片定位链接">⌖</button>
                   <button className="icon-btn" onClick={() => openEditor({ deckId, cardId: card.id })} title="编辑（E）">✎</button>
                   <button
                     className="icon-btn"

@@ -259,6 +259,68 @@ a { color: var(--accent); }
 .mini-card .md h2 { font-size: 15px; }
 .mini-card .md img { max-height: 70px; }
 
+/* ---------- 卡片来源 ---------- */
+/* 小卡片右上角的站外来源图标：默认低调，悬停卡片或按钮时清晰 */
+.mini-card-source {
+  position: absolute; top: 6px; right: 6px; z-index: 3; width: 22px; height: 22px;
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none;
+  color: var(--text-3); opacity: .35; transition: opacity .15s, background .15s, color .15s;
+}
+.mini-card:hover .mini-card-source, .mini-card-source:hover, .mini-card-source:focus-visible {
+  opacity: 1; background: var(--panel-2); color: var(--text-2);
+}
+.mini-card-source:hover { color: var(--accent); }
+
+/* 顶部「关联对话」入口与浮层 */
+.sources-anchor { position: relative; }
+.sources-trigger { position: relative; }
+.sources-badge {
+  position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: 7px; background: var(--accent); color: var(--primary-text); font-size: 10px;
+  line-height: 14px; text-align: center; font-weight: 600;
+}
+.sources-popover {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; width: 340px; max-width: calc(100vw - 24px);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lg);
+  padding: 8px; max-height: 420px; overflow-y: auto;
+}
+.sources-popover-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 8px; border-bottom: 1px solid var(--line); }
+.sources-popover-head b { font-size: 14px; }
+.sources-popover-head .hint-text { margin: 0 0 0 auto; }
+.sources-list { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
+.source-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
+  border: 1px solid transparent;
+}
+.source-item:hover { background: var(--panel-2); }
+.source-item.on { background: var(--accent-soft); border-color: var(--accent); }
+.source-main { flex: 1; min-width: 0; }
+.source-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-sub { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+.source-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.source-actions .icon-btn { width: 26px; height: 26px; font-size: 14px; }
+.source-filter-btn {
+  border: 1px solid var(--line-2); background: var(--panel); color: var(--text-2); border-radius: 6px;
+  font-size: 11px; padding: 2px 6px; white-space: nowrap;
+}
+.source-filter-btn:hover { border-color: var(--accent); color: var(--accent); }
+.source-edit { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.source-edit .text-input { height: 30px; font-size: 12px; }
+.source-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* 按来源筛选时的提示条 */
+.source-filter-bar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 14px;
+  background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 10px; font-size: 13px;
+}
+.source-filter-bar .btn { margin-left: 0; }
+.source-filter-bar .btn:last-child { margin-left: auto; }
+
+/* 学习弹窗右上角的来源图标 */
+.source-jump-btn { color: var(--text-2); }
+.source-jump-btn:hover { color: var(--accent); }
+.source-jump-btn svg { display: block; }
+
 .col-default { --fade: var(--c-default); background: var(--c-default); }
 .col-light-yellow { --fade: var(--c-light-yellow); background: var(--c-light-yellow); }
 .col-light-blue { --fade: var(--c-light-blue); background: var(--c-light-blue); }
@@ -353,6 +415,18 @@ textarea.text-input { height: auto; padding: 8px 10px; font-family: ui-monospace
 .add-hint { border: 0; background: none; color: var(--accent); font-size: 13px; padding: 0 2px 10px; }
 .editor-foot { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); }
 .editor-foot .tip { color: var(--text-3); font-size: 12px; }
+/* 编辑器底部的来源链接行：低调紧凑，不占正文空间 */
+.editor-source-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.editor-source-label { flex: none; font-size: 12px; color: var(--text-3); }
+.editor-source-row .text-input { height: 30px; font-size: 12px; }
+.editor-source-title {
+  flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; color: var(--text-3);
+}
+.editor-source-row .icon-btn { width: 26px; height: 26px; font-size: 14px; flex: none; }
 .md-help { font-size: 12px; color: var(--text-2); background: var(--panel-2); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; line-height: 1.8; }
 .md-help code { background: var(--panel); padding: 0 4px; border-radius: 4px; }
 

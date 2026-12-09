@@ -1,10 +1,22 @@
 // SQLite 打开与建表（design.md §4）。所有表结构只在这里定义。
 import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
 import { plainText } from '@bnki/shared/markdown';
 
 export type DB = Database.Database;
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sources (
+  id          TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL DEFAULT 'url',
+  external_id TEXT,
+  url         TEXT NOT NULL,
+  title       TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sources_kind_ext ON sources(kind, external_id) WHERE external_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS folders (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
@@ -43,7 +55,9 @@ CREATE TABLE IF NOT EXISTS items (
   color       TEXT DEFAULT 'default',
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL,
-  deleted_at  INTEGER
+  deleted_at  INTEGER,
+  source_id   TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  source_ref  TEXT
 );
 CREATE INDEX IF NOT EXISTS items_deck_pos ON items(deck_id, position);
 
@@ -124,6 +138,9 @@ export function openDb(file: string): DB {
   );
   db.function('md_key', { deterministic: true }, (t: unknown) => String(t ?? '').replace(/\s+/g, ''));
   db.exec(SCHEMA);
+  ensureSourceColumns(db);
+  db.exec('CREATE INDEX IF NOT EXISTS items_source ON items(source_id) WHERE source_id IS NOT NULL;');
+  backfillChatgptSources(db);
   // 旧库或索引不全时整体重建
   const n = (sql: string) => (db.prepare(sql).get() as { c: number }).c;
   if (n("SELECT COUNT(*) AS c FROM items WHERE kind = 'card'") !== n('SELECT COUNT(*) AS c FROM items_fts')) {
@@ -134,4 +151,76 @@ export function openDb(file: string): DB {
     })();
   }
   return db;
+}
+
+/** 旧库补上 items.source_id / items.source_ref 两列。 */
+function ensureSourceColumns(db: DB): void {
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(items)').all() as { name: string }[]).map((c) => c.name),
+  );
+  if (!cols.has('source_id')) {
+    db.exec('ALTER TABLE items ADD COLUMN source_id TEXT REFERENCES sources(id) ON DELETE SET NULL');
+  }
+  if (!cols.has('source_ref')) db.exec('ALTER TABLE items ADD COLUMN source_ref TEXT');
+}
+
+type LegacyConvMeta = { cards?: Record<string, unknown>; lastSyncedAt?: number | null };
+
+/** 存量数据幂等回填：把 decks.display_cfg 里的 ChatGPT 导入映射转成 sources 与 items.source_id/source_ref。 */
+function backfillChatgptSources(db: DB): void {
+  const decks = db.prepare('SELECT id, display_cfg, updated_at FROM decks').all() as {
+    id: string; display_cfg: string; updated_at: number;
+  }[];
+  if (decks.length === 0) return;
+  const findSource = db.prepare("SELECT id FROM sources WHERE kind = 'chatgpt' AND external_id = ?");
+  const insertSource = db.prepare(
+    `INSERT INTO sources (id, kind, external_id, url, title, created_at, updated_at)
+     VALUES (?, 'chatgpt', ?, ?, 'ChatGPT 对话', ?, ?)`,
+  );
+  const backfillCard = db.prepare(
+    "UPDATE items SET source_id = ?, source_ref = ? WHERE id = ? AND kind = 'card' AND source_id IS NULL",
+  );
+  db.transaction(() => {
+    for (const deck of decks) {
+      let cfg: Record<string, unknown>;
+      try {
+        cfg = typeof deck.display_cfg === 'string' && deck.display_cfg ? JSON.parse(deck.display_cfg) : {};
+      } catch {
+        continue;
+      }
+      if (!cfg || typeof cfg !== 'object') continue;
+      const imports = cfg.chatgptImports && typeof cfg.chatgptImports === 'object'
+        ? (cfg.chatgptImports as Record<string, LegacyConvMeta>)
+        : {};
+      const legacy = cfg.chatgptImport && typeof cfg.chatgptImport === 'object'
+        ? (cfg.chatgptImport as { conversationId?: unknown; cards?: Record<string, unknown> })
+        : undefined;
+      const convs: { conversationId: string; meta: LegacyConvMeta }[] = [];
+      for (const [conversationId, meta] of Object.entries(imports)) {
+        if (typeof conversationId === 'string' && conversationId) convs.push({ conversationId, meta: meta ?? {} });
+      }
+      if (
+        legacy &&
+        typeof legacy.conversationId === 'string' &&
+        legacy.conversationId &&
+        !Object.prototype.hasOwnProperty.call(imports, legacy.conversationId)
+      ) {
+        convs.push({ conversationId: legacy.conversationId, meta: { cards: legacy.cards ?? {} } });
+      }
+      for (const { conversationId, meta } of convs) {
+        let sourceId = (findSource.get(conversationId) as { id: string } | undefined)?.id;
+        if (!sourceId) {
+          sourceId = randomUUID();
+          const at = meta?.lastSyncedAt || deck.updated_at || Date.now();
+          insertSource.run(sourceId, conversationId, `https://chatgpt.com/c/${conversationId}`, at, at);
+        }
+        const cards = meta?.cards && typeof meta.cards === 'object' ? meta.cards : {};
+        for (const [messageId, entry] of Object.entries(cards)) {
+          const cardId = typeof entry === 'string' ? entry : (entry as { cardId?: unknown } | null)?.cardId;
+          if (typeof cardId !== 'string' || !cardId) continue;
+          backfillCard.run(sourceId, messageId, cardId);
+        }
+      }
+    }
+  })();
 }
