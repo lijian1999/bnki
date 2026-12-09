@@ -1,7 +1,7 @@
 // 纯逻辑单元测试：目录块、行布局、落点计算。数据自己造。
 import { describe, expect, it } from 'vitest';
 import type { CardItem, Item, SectionItem } from '@bnki/shared';
-import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionBlock, visibleIds, type Anchor } from './model';
+import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionAncestors, sectionBlock, visibleIds, type Anchor } from './model';
 
 function sec(id: string, level: 1 | 2 | 3, collapsed = false): SectionItem {
   return {
@@ -23,6 +23,21 @@ describe('sectionBlock', () => {
     const items: Item[] = [sec('A', 1), card('a1'), sec('B', 2), card('b1'), sec('C', 2)];
     expect(sectionBlock(items, 'A')).toEqual([0, 5]);
     expect(sectionBlock(items, 'B')).toEqual([2, 4]);
+  });
+});
+
+describe('sectionAncestors', () => {
+  const items: Item[] = [sec('A', 1), sec('B', 2), sec('C', 3), card('c1'), sec('D', 2), sec('E', 1)];
+
+  it('返回从外到内的上级目录，不含自己', () => {
+    expect(sectionAncestors(items, 'C')).toEqual(['A', 'B']);
+    expect(sectionAncestors(items, 'D')).toEqual(['A']);
+    expect(sectionAncestors(items, 'E')).toEqual([]);
+  });
+
+  it('卡片或不存在时返回空', () => {
+    expect(sectionAncestors(items, 'c1')).toEqual([]);
+    expect(sectionAncestors(items, '不存在')).toEqual([]);
   });
 });
 

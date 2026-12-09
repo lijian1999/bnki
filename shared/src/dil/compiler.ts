@@ -3,14 +3,14 @@
  *
  * 运行时需注入全局对象：
  * - DIL: render、useState、useEffect、useMemo、useRef、useCallback、useConstants、useAppData、useNow、useId
- * - __dil: h、Fragment、safe、each、mdInline
+ * - __dil: h、Fragment、safe、each、mdInline、mdBlock
  */
 
 // ─── AST ─────────────────────────────────────────────────────────
 
 type AstNode = TextNode | ExprNode | TagNode | EachNode | IfNode;
 
-interface TextNode { type: 'text'; content: string }
+interface TextNode { type: 'text'; content: string; raw?: boolean; fence?: boolean }
 interface ExprNode { type: 'expr'; expr: string }
 interface TagNode { type: 'tag'; name: string; attrs: AttrEntry[]; children: AstNode[] }
 interface EachNode { type: 'each'; listExpr: string; item: string; index: string; children: AstNode[] }
@@ -254,6 +254,35 @@ function parseEach(ctx: Ctx, content: string, exprEnd: number): EachNode {
   return { type: 'each', listExpr, item, index, children: r.nodes };
 }
 
+/** 位置 i 是否是代码围栏的开头（行首，允许缩进）。 */
+function fenceStartAt(src: string, i: number): boolean {
+  if (i !== 0 && src[i - 1] !== '\n') return false;
+  return /^[ \t]*(?:```|~~~)/.test(src.slice(i));
+}
+
+/** 从围栏开头找到闭合围栏行末尾（不含换行）；找不到时返回源码末尾。 */
+function findFenceEnd(src: string, start: number): number {
+  const headEnd = src.indexOf('\n', start);
+  const head = src.slice(start, headEnd < 0 ? src.length : headEnd);
+  const m = /^[ \t]*(`{3,}|~{3,})/.exec(head);
+  if (!m) return start;
+  const marker = m[1];
+  const char = marker[0];
+  const len = marker.length;
+  let pos = headEnd < 0 ? src.length : headEnd + 1;
+  while (pos < src.length) {
+    const e = src.indexOf('\n', pos);
+    const line = src.slice(pos, e < 0 ? src.length : e);
+    const t = line.trim();
+    if (t.length >= len && t.split('').every((c) => c === char)) {
+      return e < 0 ? src.length : e;
+    }
+    if (e < 0) return src.length;
+    pos = e + 1;
+  }
+  return src.length;
+}
+
 // ─── 主解析器 ────────────────────────────────────────────────────
 
 interface InnerResult { nodes: AstNode[]; stop: StopDir | null }
@@ -287,10 +316,10 @@ function parseInner(ctx: Ctx, inIf: boolean): InnerResult {
         const closeIdx = src.indexOf('</escape>', ctx.pos);
         if (closeIdx < 0) {
           // 找不到闭合标签：剩余内容全部当文本
-          nodes.push({ type: 'text', content: src.slice(ctx.pos) });
+          nodes.push({ type: 'text', content: src.slice(ctx.pos), raw: true });
           ctx.pos = src.length;
         } else {
-          nodes.push({ type: 'text', content: src.slice(ctx.pos, closeIdx) });
+          nodes.push({ type: 'text', content: src.slice(ctx.pos, closeIdx), raw: true });
           ctx.pos = closeIdx + '</escape>'.length;
         }
         continue;
@@ -355,8 +384,25 @@ function parseInner(ctx: Ctx, inIf: boolean): InnerResult {
     }
 
     // ── 文本 ──
-    let te = ctx.pos + 1;
-    while (te < src.length && src[te] !== '<' && src[te] !== '{') te++;
+    // 围栏内部按原样文本处理：花括号、尖括号都不参与表达式/标签解析。
+    let te = ctx.pos;
+    let fenceAt = -1;
+    while (te < src.length && src[te] !== '<' && src[te] !== '{') {
+      if (fenceStartAt(src, te)) { fenceAt = te; break; }
+      // 行内代码里的花括号/尖括号按原样文本处理，不参与表达式解析。
+      if (src[te] === '`') {
+        const close = src.indexOf('`', te + 1);
+        if (close > te) { te = close + 1; continue; }
+      }
+      te++;
+    }
+    if (fenceAt >= 0) {
+      if (fenceAt > ctx.pos) nodes.push({ type: 'text', content: src.slice(ctx.pos, fenceAt) });
+      const end = findFenceEnd(src, fenceAt);
+      nodes.push({ type: 'text', content: src.slice(fenceAt, end), fence: true });
+      ctx.pos = end;
+      continue;
+    }
     nodes.push({ type: 'text', content: src.slice(ctx.pos, te) });
     ctx.pos = te;
   }
@@ -389,60 +435,136 @@ function decodeEntities(s: string): string {
   });
 }
 
-function genChildren(nodes: AstNode[], inSvg: boolean): string {
+/** Markdown 表格分隔行：`|---|:---:|---:|`（首尾竖线可省略）。 */
+function isTableDelimiter(line: string): boolean {
+  return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line);
+}
+
+/** 文本里是否含 Markdown 表格：表头行 + 分隔行，交给块级渲染。 */
+function hasMarkdownTable(s: string): boolean {
+  const lines = s.split('\n');
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (lines[i].trim().startsWith('|') && isTableDelimiter(lines[i + 1].trim())) return true;
+  }
+  return false;
+}
+
+/** 文本里是否含代码围栏（``` 或 ~~~，行首），交给块级渲染。 */
+function hasFencedCode(s: string): boolean {
+  return /(^|\n)[ \t]*(?:```|~~~)/.test(s);
+}
+
+/** 文本里所有 `**` 的起始下标。 */
+function starPairIndexes(s: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 1 < s.length; i++) {
+    if (s[i] === '*' && s[i + 1] === '*') { out.push(i); i++; }
+  }
+  return out;
+}
+
+/**
+ * 跨表达式粗体的开头：文本里最后一个未配对的 `**`。
+ * 返回 [plain 前缀, bold 前缀]；没有未配对标记时返回 null。
+ */
+function splitBoldOpen(s: string): [string, string] | null {
+  const idxs = starPairIndexes(s);
+  if (idxs.length % 2 === 0) return null;
+  const at = idxs[idxs.length - 1];
+  return [s.slice(0, at), s.slice(at + 2)];
+}
+
+/**
+ * 跨表达式粗体的结尾：文本里第一个未配对的 `**`。
+ * 返回 [bold 后缀, plain 后缀]；没有未配对标记时返回 null。
+ */
+function splitBoldClose(s: string): [string, string] | null {
+  const idxs = starPairIndexes(s);
+  if (idxs.length % 2 === 0) return null;
+  const at = idxs[0];
+  return [s.slice(0, at), s.slice(at + 2)];
+}
+
+/** 子节点按原样文本处理的组件：内部内容不做 Markdown 解析。 */
+const RAW_TEXT_TAGS: ReadonlySet<string> = new Set(['code', 'math', 'markdown', 'pre']);
+
+function genChildren(nodes: AstNode[], inSvg: boolean, rawText = false): string {
   const parts: string[] = [];
   let i = 0;
   while (i < nodes.length) {
-    // 跨表达式粗体：`**{expr}**` 被切成「文本 **」「表达式」「文本 **」三个节点，
-    // mdInline 无法跨节点配对，这里直接合成 bold 组件。
-    if (!inSvg && i + 2 < nodes.length) {
-      const a = nodes[i];
-      const b = nodes[i + 1];
-      const c = nodes[i + 2];
-      if (a.type === 'text' && b.type === 'expr' && c.type === 'text') {
-        const tail = /\*\*\s*$/.exec(a.content);
-        if (tail && /^\s*\*\*/.test(c.content)) {
-          const prefix = a.content.slice(0, tail.index);
-          const suffix = c.content.replace(/^\s*\*\*/, '');
-          if (!/^\s*$/.test(prefix)) parts.push(genText({ type: 'text', content: prefix }, inSvg));
-          parts.push(`__dil.h("bold", null, ${genNode(b, inSvg)})`);
-          if (!/^\s*$/.test(suffix)) parts.push(genText({ type: 'text', content: suffix }, inSvg));
-          i += 3;
-          continue;
+    // 跨表达式粗体：`**{expr}**` / `**前缀 {expr} 后缀**` / `**{a} / {b}**` 会被切成多个
+    // 文本/表达式节点，mdInline 无法跨节点配对，这里把整段合成 bold 组件。
+    if (!inSvg && !rawText) {
+      const head = nodes[i];
+      if (head.type === 'text') {
+        const open = splitBoldOpen(head.content);
+        if (open) {
+          let j = i + 1;
+          let close: [string, string] | null = null;
+          while (j < nodes.length) {
+            const n = nodes[j];
+            if (n.type === 'text') {
+              close = splitBoldClose(n.content);
+              if (close) break;
+            } else if (n.type === 'tag' || n.type === 'each' || n.type === 'if') {
+              close = null; // 粗体跨标签时放弃，避免误合并
+              break;
+            }
+            j++;
+          }
+          if (close && j > i) {
+            if (!/^\s*$/.test(open[0])) parts.push(genText({ type: 'text', content: open[0] }, inSvg, rawText));
+            const kids: string[] = [];
+            if (open[1]) {
+              const s = genText({ type: 'text', content: open[1] }, inSvg, rawText);
+              if (s && s !== '""') kids.push(s);
+            }
+            for (let k = i + 1; k < j; k++) kids.push(genNode(nodes[k], inSvg, rawText));
+            if (close[0]) {
+              const s = genText({ type: 'text', content: close[0] }, inSvg, rawText);
+              if (s && s !== '""') kids.push(s);
+            }
+            parts.push(`__dil.h("bold", null, ${kids.join(', ')})`);
+            if (!/^\s*$/.test(close[1])) parts.push(genText({ type: 'text', content: close[1] }, inSvg, rawText));
+            i = j + 1;
+            continue;
+          }
         }
       }
     }
-    const s = genNode(nodes[i], inSvg);
+    const s = genNode(nodes[i], inSvg, rawText);
     if (s && s !== '""') parts.push(s);
     i++;
   }
   return parts.join(', ');
 }
 
-function genNode(node: AstNode, inSvg: boolean): string {
-  if (node.type === 'text') return genText(node, inSvg);
+function genNode(node: AstNode, inSvg: boolean, rawText = false): string {
+  if (node.type === 'text') return genText(node, inSvg, rawText);
   if (node.type === 'expr') return `__dil.safe(() => (${node.expr}), "")`;
-  if (node.type === 'tag') return genTag(node, inSvg);
-  if (node.type === 'each') return genEach(node, inSvg);
-  if (node.type === 'if') return genIf(node, inSvg);
+  if (node.type === 'tag') return genTag(node, inSvg, rawText);
+  if (node.type === 'each') return genEach(node, inSvg, rawText);
+  if (node.type === 'if') return genIf(node, inSvg, rawText);
   return 'null';
 }
 
-function genText(node: TextNode, inSvg: boolean): string {
+function genText(node: TextNode, inSvg: boolean, rawText: boolean): string {
   const c = decodeEntities(node.content);
   if (/^\s*$/.test(c)) {
     if (c.includes('\n')) return '';
     return `"${esc(c)}"`;
   }
-  if (inSvg) return `"${esc(c)}"`;
+  if (inSvg || rawText || node.raw) return `"${esc(c)}"`;
+  if (node.fence || hasMarkdownTable(c) || hasFencedCode(c)) return `__dil.mdBlock("${esc(c)}")`;
   if (c.includes('**') || c.includes('`')) return `__dil.mdInline("${esc(c)}")`;
   return `"${esc(c)}"`;
 }
 
-function genTag(node: TagNode, inSvg: boolean): string {
+function genTag(node: TagNode, inSvg: boolean, rawText: boolean): string {
   const props = genProps(node.attrs);
   const childInSvg = inSvg || node.name === 'svg';
-  const cs = genChildren(node.children, childInSvg);
+  const childRaw = rawText || RAW_TEXT_TAGS.has(node.name);
+  const cs = genChildren(node.children, childInSvg, childRaw);
   return cs ? `__dil.h("${node.name}", ${props}, ${cs})` : `__dil.h("${node.name}", ${props})`;
 }
 
@@ -456,19 +578,19 @@ function genProps(attrs: AttrEntry[]): string {
   return `{${entries.join(', ')}}`;
 }
 
-function genEach(node: EachNode, inSvg: boolean): string {
-  const cs = genChildren(node.children, inSvg);
+function genEach(node: EachNode, inSvg: boolean, rawText: boolean): string {
+  const cs = genChildren(node.children, inSvg, rawText);
   const body = cs ? `[${cs}]` : '[]';
   return `__dil.each(() => (${node.listExpr}), (${node.item}, ${node.index}) => ${body})`;
 }
 
-function genIf(node: IfNode, inSvg: boolean): string {
+function genIf(node: IfNode, inSvg: boolean, rawText: boolean): string {
   if (!node.branches.length) return 'null';
 
   function chain(i: number): string {
     const branch = node.branches[i];
     const last = i === node.branches.length - 1;
-    const cs = genChildren(branch.children, inSvg);
+    const cs = genChildren(branch.children, inSvg, rawText);
     const val = cs ? `[${cs}]` : '[]';
     if (branch.cond === null) return val;
     const next = last ? 'null' : chain(i + 1);
@@ -492,8 +614,8 @@ export function compileDilTemplate(bodies: string[], source: string): string {
   const rootCode = nodes.length === 0
     ? 'null'
     : nodes.length === 1
-      ? genNode(nodes[0], false)
-      : `__dil.h(__dil.Fragment, null, ${genChildren(nodes, false)})`;
+      ? genNode(nodes[0], false, false)
+      : `__dil.h(__dil.Fragment, null, ${genChildren(nodes, false, false)})`;
   const bodyCode = bodies.join('\n');
   return `DIL.render(function __dilRoot() {\n${bodyCode}\nreturn ${rootCode};\n});`;
 }

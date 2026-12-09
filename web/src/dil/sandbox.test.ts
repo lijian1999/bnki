@@ -1,6 +1,6 @@
 // DIL 沙箱渲染器测试：组件表 / 图标表 / 运行时 API / 交互控件 / 沙箱 HTML 生成。
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { OFFLINE_DIL_TAGS } from '@bnki/shared';
+import { OFFLINE_DIL_TAGS, compileDilTemplate } from '@bnki/shared';
 import { SANDBOX_RUNTIME_JS, SUPPORTED_DIL_COMPONENTS, SVG_TAGS } from './components';
 import { DIL_ICONS, DEFAULT_DIL_ICON } from './icons';
 import { buildSandboxHtml } from './sandboxHtml';
@@ -471,6 +471,67 @@ describe('text 组件保留空白', () => {
     expect(keep.style.whiteSpace).toBe('pre-wrap');
     expect(keep.textContent).toContain('\n');
     expect(plain.style.whiteSpace).toBe('');
+    expect(s.errors).toEqual([]);
+  });
+});
+
+describe('组件文本里的 Markdown 表格', () => {
+  it('mdBlock 把表格渲染成 <table>，按分隔行设置对齐', () => {
+    const s = mount(`
+      DIL.render(function () {
+        return h('box', null, __dil.mdBlock(${JSON.stringify('**字段**\n| name | offset |\n|---|---:|\n| x | 0 |')}));
+      });
+    `);
+    const table = s.root.querySelector('.dil-md table');
+    expect(table).toBeTruthy();
+    expect([...s.root.querySelectorAll('.dil-md th')].map((e) => e.textContent)).toEqual(['name', 'offset']);
+    expect([...s.root.querySelectorAll('.dil-md td')].map((e) => e.textContent)).toEqual(['x', '0']);
+    expect(s.root.querySelector('.dil-md td[data-align="right"]')?.textContent).toBe('0');
+    expect(s.root.querySelector('.dil-md strong')?.textContent).toBe('字段');
+    expect(s.errors).toEqual([]);
+  });
+
+  it('编译后的表格文本节点直接渲染出表格，不再是一行竖线', () => {
+    const code = compileDilTemplate([], `<box>\n  **布局**\n  | a | b |\n  |---:|---|\n  | 1 | 2 |\n</box>`);
+    const s = mount(code);
+    expect(s.root.querySelectorAll('.dil-md table')).toHaveLength(1);
+    expect(s.root.querySelector('.dil-md')?.textContent).not.toContain('|---');
+    expect(s.errors).toEqual([]);
+  });
+});
+
+describe('组件文本里的 Markdown 代码围栏与跨表达式粗体', () => {
+  it('mdBlock 把代码围栏渲染成带高亮的代码块，去掉模板缩进', () => {
+    const src = '**遍历键**\n    ```python\n    for k in counts:\n        print(k)\n    ```';
+    const s = mount(`
+      DIL.render(function () {
+        return h('box', null, __dil.mdBlock(${JSON.stringify(src)}));
+      });
+    `);
+    const pre = s.root.querySelector('.dil-md pre.dil-md-pre');
+    expect(pre).toBeTruthy();
+    const code = pre?.querySelector('code.dil-code-line');
+    expect(code?.textContent).toBe('for k in counts:\n    print(k)');
+    expect(pre?.querySelector('.hl-kw')).toBeTruthy();
+    expect(s.root.querySelector('.dil-md strong')?.textContent).toBe('遍历键');
+    expect(s.root.textContent).not.toContain('```');
+    expect(s.errors).toEqual([]);
+  });
+
+  it('编译后的围栏文本节点渲染成代码块，不再残留反引号', () => {
+    const code = compileDilTemplate([], `<box>\n  \`\`\`python\n  conns = [\n      c for c in reader.connections\n  ]\n  \`\`\`\n</box>`);
+    const s = mount(code);
+    expect(s.root.querySelectorAll('.dil-md pre')).toHaveLength(1);
+    expect(s.root.textContent).not.toContain('`');
+    expect(s.root.textContent).toContain('conns = [');
+    expect(s.errors).toEqual([]);
+  });
+
+  it('跨表达式粗体渲染成 strong，前缀和后缀都在粗体内', () => {
+    const code = compileDilTemplate(['const c={id:0}'], `<box><text>**Connection {c.id}**</text></box>`);
+    const s = mount(code);
+    expect(s.root.querySelector('[data-dil="bold"]')?.textContent).toBe('Connection 0');
+    expect(s.root.textContent).not.toContain('**');
     expect(s.errors).toEqual([]);
   });
 });

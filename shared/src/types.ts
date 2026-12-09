@@ -128,6 +128,31 @@ export interface SectionItem {
   updatedAt: number;
 }
 
+export type SourceKind = 'chatgpt' | 'url';
+
+export interface Source {
+  id: ID;
+  kind: SourceKind;
+  externalId: string | null;
+  url: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DeckSource extends Source {
+  cardCount: number;
+  lastSyncedAt: number | null;
+}
+
+export interface CardSource {
+  id: ID;
+  kind: SourceKind;
+  url: string;
+  title: string;
+  ref: string | null; // 如 ChatGPT messageId
+}
+
 export interface CardItem {
   id: ID;
   deckId: ID;
@@ -141,6 +166,7 @@ export interface CardItem {
   createdAt: number;
   updatedAt: number;
   state: CardState | null; // null = 从没评过分（等同 New）
+  source?: CardSource | null;
 }
 
 export type Item = SectionItem | CardItem;

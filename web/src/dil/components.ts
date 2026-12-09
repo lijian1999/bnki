@@ -145,8 +145,38 @@ const RUNTIME_BODY = String.raw`
     return h('span', { class: 'dil-md', html: s });
   }
 
-  /** 块级 Markdown 兜底：段落、无序/有序列表、标题、行内样式。 */
-  function mdBlock(str) {
+  /** 表格行拆分：去掉首尾竖线后按竖线切分。 */
+  function splitTableRow(line) {
+    var s = String(line).trim();
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+    var parts = s.split('|');
+    var out = [];
+    for (var i = 0; i < parts.length; i++) out.push(parts[i].trim());
+    return out;
+  }
+
+  /** 表格分隔行（如 |---:|---|）→ 每列对齐方式。 */
+  function tableAligns(line) {
+    var cells = splitTableRow(line);
+    var out = [];
+    for (var i = 0; i < cells.length; i++) {
+      var c = cells[i];
+      if (/^:-+:$/.test(c)) out.push('center');
+      else if (/^-+:$/.test(c)) out.push('right');
+      else if (/^:-+$/.test(c)) out.push('left');
+      else out.push('');
+    }
+    return out;
+  }
+
+  /** 是否是 Markdown 表格分隔行（首尾竖线可省略）。 */
+  function isTableDelim(line) {
+    return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(String(line).trim());
+  }
+
+  /** 块级 Markdown 兜底：段落、无序/有序列表、标题、表格、代码围栏、行内样式。 */
+  function mdBlockHtml(str) {
     var src = String(str === null || str === undefined ? '' : str).replace(/\r\n/g, '\n');
     var lines = src.split('\n');
     var html = '';
@@ -167,28 +197,97 @@ const RUNTIME_BODY = String.raw`
     };
     var listItems = [];
     var mdInlineStr = function (s) {
-      return String(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      return escapeText(s)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/\u0060([^\u0060]+)\u0060/g, '<code>$1</code>')
         .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (all, label, href) {
           return '<span class="dil-md-link">' + escapeText(label) + '</span>';
         });
     };
-    for (var i = 0; i < lines.length; i++) {
+    var i = 0;
+    while (i < lines.length) {
       var raw = lines[i];
       var line = raw.trim();
-      if (!line) { flushList(); flushPara(); continue; }
+      if (!line) { flushList(); flushPara(); i++; continue; }
       var head = /^#{1,4}\s+(.*)$/.exec(line);
-      if (head) { flushList(); flushPara(); html += '<h3>' + mdInlineStr(head[1]) + '</h3>'; continue; }
+      if (head) { flushList(); flushPara(); html += '<h3>' + mdInlineStr(head[1]) + '</h3>'; i++; continue; }
       var ul = /^[-*]\s+(.*)$/.exec(line);
-      if (ul) { flushPara(); if (listType && listType !== 'ul') flushList(); listType = 'ul'; listItems.push(ul[1]); continue; }
+      if (ul) { flushPara(); if (listType && listType !== 'ul') flushList(); listType = 'ul'; listItems.push(ul[1]); i++; continue; }
       var ol = /^\d+[.)]\s+(.*)$/.exec(line);
-      if (ol) { flushPara(); if (listType && listType !== 'ol') flushList(); listType = 'ol'; listItems.push(ol[1]); continue; }
+      if (ol) { flushPara(); if (listType && listType !== 'ol') flushList(); listType = 'ol'; listItems.push(ol[1]); i++; continue; }
+      // 代码围栏：三个及以上反引号或波浪线开头，到同样长度的围栏结束。
+      var fence = /^(\u0060{3,}|~{3,})\s*([A-Za-z0-9_+.-]*)\s*$/.exec(line);
+      if (fence) {
+        flushList();
+        flushPara();
+        var fenceChar = fence[1].charAt(0);
+        var fenceLen = fence[1].length;
+        var lang = fence[2];
+        var codeLines = [];
+        i++;
+        while (i < lines.length) {
+          var closeLine = lines[i].trim();
+          var isClose = closeLine.length >= fenceLen;
+          if (isClose) {
+            for (var fc = 0; fc < closeLine.length; fc++) {
+              if (closeLine.charAt(fc) !== fenceChar) { isClose = false; break; }
+            }
+          }
+          if (isClose) { i++; break; }
+          codeLines.push(lines[i]);
+          i++;
+        }
+        // 去掉模板缩进：按非空行的最小缩进整体左移。
+        var minIndent = -1;
+        for (var ci = 0; ci < codeLines.length; ci++) {
+          var cl = codeLines[ci];
+          if (!cl.trim()) continue;
+          var ind = 0;
+          while (ind < cl.length && (cl.charAt(ind) === ' ' || cl.charAt(ind) === '\t')) ind++;
+          if (minIndent < 0 || ind < minIndent) minIndent = ind;
+        }
+        if (minIndent > 0) {
+          for (var cj = 0; cj < codeLines.length; cj++) codeLines[cj] = codeLines[cj].slice(minIndent);
+        }
+        html += '<pre class="dil-md-pre"><code class="dil-code-line">' + hl(codeLines.join('\n'), lang) + '</code></pre>';
+        continue;
+      }
+      // 表格：表头行 + 分隔行，后续连续以竖线开头的行都是数据行。
+      if (line.charAt(0) === '|' && i + 1 < lines.length && isTableDelim(lines[i + 1])) {
+        flushList();
+        flushPara();
+        var headCells = splitTableRow(line);
+        var aligns = tableAligns(lines[i + 1]);
+        var table = '<table><thead><tr>';
+        for (var hc = 0; hc < headCells.length; hc++) {
+          table += '<th' + (aligns[hc] ? ' data-align="' + aligns[hc] + '"' : '') + '>' + mdInlineStr(headCells[hc]) + '</th>';
+        }
+        table += '</tr></thead><tbody>';
+        i += 2;
+        while (i < lines.length && lines[i].trim().charAt(0) === '|') {
+          var cells = splitTableRow(lines[i]);
+          table += '<tr>';
+          for (var tc = 0; tc < headCells.length; tc++) {
+            table += '<td' + (aligns[tc] ? ' data-align="' + aligns[tc] + '"' : '') + '>' + mdInlineStr(cells[tc] || '') + '</td>';
+          }
+          table += '</tr>';
+          i++;
+        }
+        html += table + '</tbody></table>';
+        continue;
+      }
       flushList();
       para.push(line);
+      i++;
     }
     flushList();
     flushPara();
     return html || '<p>' + mdInlineStr(src.trim()) + '</p>';
+  }
+
+  /** 块级 Markdown 节点：编译器把含表格的文本节点交给它渲染。 */
+  function mdBlock(str) {
+    return h('div', { class: 'dil-md', html: mdBlockHtml(str) });
   }
 
   /** 数学排版兜底：上下标 + 单字母变量斜体（不加载任何公式库）。 */
@@ -813,7 +912,7 @@ const RUNTIME_BODY = String.raw`
 
     markdown: function (p, c, api) {
       var src = p.content !== undefined && p.content !== null ? p.content : joinRaw(c);
-      return h('div', { class: 'dil-md', html: mdBlock(src) });
+      return h('div', { class: 'dil-md', html: mdBlockHtml(src) });
     },
 
     menu: menuRenderer,
@@ -1530,6 +1629,7 @@ const RUNTIME_BODY = String.raw`
     safe: safe,
     each: each,
     mdInline: mdInline,
+    mdBlock: mdBlock,
     SVG_NS: SVG_NS,
   };
 

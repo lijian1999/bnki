@@ -27,7 +27,7 @@ import { dismissToast, toast } from '../ui/toast';
 import { confirmDialog } from '../ui/dialogs';
 import { useUI } from '../store';
 import { fmtDate } from '../format';
-import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionPaths, visibleIds, type Anchor } from '../deck/model';
+import { beforeBlock, buildRows, computeDrop, insertAfterId, moveToSectionEnd, pickAnchor, sectionAncestors, sectionPaths, visibleIds, type Anchor } from '../deck/model';
 import { clipRect, edgeScrollSpeed, hitIds, rectFrom, type Rect } from '../deck/marquee';
 import { deckMenu, type DeckActions } from '../deck/menus';
 import FloatToolbar from '../deck/FloatToolbar';
@@ -392,6 +392,39 @@ export default function DeckPage() {
   const toggleCollapse = (id: ID): void => {
     const it = items.find((x) => x.id === id);
     if (it && it.kind === 'section') patchItem(id, { collapsed: !it.collapsed });
+  };
+
+  /** 把目录滚到顶部：留出 sticky 顶栏的高度，目录标题不会被顶栏挡住。 */
+  const scrollSectionIntoView = (el: HTMLElement): void => {
+    const main = document.getElementById('main');
+    if (!main) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const topBar = document.querySelector<HTMLElement>('.deck-top');
+    const offset = (topBar?.getBoundingClientRect().height ?? 0) + 8;
+    const target = Math.max(0, main.scrollTop + el.getBoundingClientRect().top - main.getBoundingClientRect().top - offset);
+    if (typeof main.scrollTo === 'function') main.scrollTo({ top: target, behavior: 'smooth' });
+    else main.scrollTop = target;
+  };
+
+  /** 目录面板点击：先展开链上所有折叠的上级目录，等重渲染后再滚到该目录标题。 */
+  const jumpToSection = (s: SectionItem): void => {
+    const chain = [...sectionAncestors(items, s.id), s.id];
+    for (const id of chain) {
+      const it = items.find((x) => x.id === id);
+      if (it?.kind === 'section' && it.collapsed) patchItem(id, { collapsed: false });
+    }
+    let left = 40;
+    const step = (): void => {
+      const el = document.querySelector<HTMLElement>(`[data-item="${s.id}"]`);
+      if (el) {
+        scrollSectionIntoView(el);
+        return;
+      }
+      if (left-- > 0) window.setTimeout(step, 20);
+    };
+    step();
   };
 
   const foldAll = (): void => {
@@ -1186,10 +1219,7 @@ export default function DeckPage() {
                   key={s.id}
                   className={`toc-item${s.level === 1 ? ' l1' : ''}`}
                   style={{ paddingLeft: 6 + (s.level - 1) * 14 }}
-                  onClick={() => {
-                    if (s.collapsed) patchItem(s.id, { collapsed: false });
-                    setTimeout(() => document.querySelector(`[data-item="${s.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
-                  }}
+                  onClick={() => jumpToSection(s)}
                 >
                   {s.title}
                 </div>

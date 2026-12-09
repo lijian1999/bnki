@@ -160,6 +160,18 @@ export function moveToSectionEnd(items: Item[], ids: ID[], sectionId: ID): { ids
   return { ids: moving.map((c) => c.id), afterId: rest.length ? rest[end - 1].id : null };
 }
 
+/** 目录 → 它所在的各级上级目录 id（从外到内，不含自己）。 */
+export function sectionAncestors(items: Item[], sectionId: ID): ID[] {
+  const stack: SectionItem[] = [];
+  for (const it of items) {
+    if (it.kind !== 'section') continue;
+    while (stack.length && stack[stack.length - 1].level >= it.level) stack.pop();
+    if (it.id === sectionId) return stack.map((s) => s.id);
+    stack.push(it);
+  }
+  return [];
+}
+
 /** 卡片 → 它所在的各级目录 id（从外到内）。 */
 export function sectionPaths(items: Item[]): Record<string, ID[]> {
   const out: Record<string, ID[]> = {};

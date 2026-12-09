@@ -372,6 +372,16 @@ a:hover { text-decoration: underline; }
 .dil-md li { margin: 3px 0; }
 .dil-md code { font-family: var(--dil-mono); font-size: .88em; background: var(--dil-soft); padding: 1px 5px; border-radius: 6px; }
 .dil-md strong { font-weight: 650; }
+.dil-md table { width: 100%; border-collapse: collapse; margin: 0 0 9px; font-size: 13px; }
+.dil-md table:last-child { margin-bottom: 0; }
+.dil-md th, .dil-md td { padding: 7px 10px; border-bottom: 1px solid var(--dil-line); text-align: left; vertical-align: top; }
+.dil-md th { font-weight: 600; color: var(--dil-text); }
+.dil-md tbody tr:last-child td { border-bottom: none; }
+.dil-md th[data-align="right"], .dil-md td[data-align="right"] { text-align: right; }
+.dil-md th[data-align="center"], .dil-md td[data-align="center"] { text-align: center; }
+.dil-md pre { margin: 0 0 9px; padding: 12px 14px; background: var(--dil-code-bg); border: 1px solid var(--dil-line); border-radius: 11px; overflow-x: auto; font-family: var(--dil-mono); font-size: 12.8px; line-height: 1.65; }
+.dil-md pre:last-child { margin-bottom: 0; }
+.dil-md pre code { display: block; background: none; padding: 0; border-radius: 0; font-size: inherit; white-space: pre-wrap; word-break: break-word; }
 .dil-md-link { color: var(--dil-accent); border-bottom: 1px dashed currentColor; cursor: pointer; }
 
 [data-dil="image"] { display: flex; flex-direction: column; gap: 7px; }

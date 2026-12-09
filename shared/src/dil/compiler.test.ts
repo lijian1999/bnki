@@ -72,6 +72,9 @@ function runCompiled(code: string) {
     mdInline(text: string): VNode {
       return { tag: '__mdInline', props: null, children: [text] };
     },
+    mdBlock(text: string): VNode {
+      return { tag: '__mdBlock', props: null, children: [text] };
+    },
   };
 
   const fn = new Function('DIL', '__dil', code);
@@ -203,6 +206,41 @@ describe('compileDilTemplate', () => {
     expect(svgText.children).toEqual(['**原样**']);
   });
 
+  it('文本节点里的 Markdown 表格编译成 mdBlock，走块级渲染', () => {
+    const src = `
+<box>
+  **fields：描述单个点内部的布局**
+  | name | offset | datatype | count |
+  |---|---:|---:|---:|
+  | x | 0 | 7 | 1 |
+</box>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const blocks = findAll(getTree(), (n) => n.tag === '__mdBlock');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].children[0]).toContain('| name | offset | datatype | count |');
+    expect(findAll(getTree(), (n) => n.tag === '__mdInline')).toHaveLength(0);
+  });
+
+  it('<code> 子节点按原样文本处理，表格语法不转成 mdBlock', () => {
+    const src = `<box><code>| a | b |
+|---|---|
+| 1 | 2 |</code></box>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    expect(findAll(getTree(), (n) => n.tag === '__mdBlock')).toHaveLength(0);
+    const code = findAll(getTree(), (n) => n.tag === 'code')[0];
+    expect(collectStrings(code).join('')).toContain('| a | b |');
+  });
+
+  it('<escape> 内的表格语法原样保留，不转成 mdBlock', () => {
+    const src = `<box><escape>| a | b |
+|---|---|
+| 1 | 2 |</escape></box>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    expect(findAll(getTree(), (n) => n.tag === '__mdBlock')).toHaveLength(0);
+    const box = findAll(getTree(), (n) => n.tag === 'box')[0];
+    expect(collectStrings(box).join('')).toContain('| a | b |');
+  });
+
   it('`<escape>` 标签内部原样保留文本，不当作标签解析', () => {
     const src = `<box><escape><<<<<<< HEAD</escape></box>`;
     const { getTree } = runCompiled(compileDilTemplate([], src));
@@ -223,6 +261,83 @@ describe('compileDilTemplate', () => {
     const bolds = findAll(getTree(), (n) => n.tag === 'bold');
     expect(bolds.map((b) => b.children)).toEqual([['甲'], ['乙']]);
     expect(collectStrings(getTree()).filter((s) => s.includes('**'))).toEqual([]);
+  });
+
+  it('跨表达式粗体支持前缀在文本开头、后缀在文本末尾的写法', () => {
+    const src = `<box>{#each [{id:0},{id:1}] as c}<text>**Connection {c.id}**</text>{/each}</box>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const bolds = findAll(getTree(), (n) => n.tag === 'bold');
+    expect(bolds.map((b) => b.children)).toEqual([['Connection ', 0], ['Connection ', 1]]);
+    expect(collectStrings(getTree()).filter((s) => s.includes('**'))).toEqual([]);
+  });
+
+  it('跨表达式粗体把表达式之后的文字也并入粗体', () => {
+    const src = `<box><text>**{gap} ms**</text></box>`;
+    const bodies = ['const gap=5'];
+    const { getTree } = runCompiled(compileDilTemplate(bodies, src));
+    const bolds = findAll(getTree(), (n) => n.tag === 'bold');
+    expect(bolds.map((b) => b.children)).toEqual([[5, ' ms']]);
+    expect(collectStrings(getTree()).filter((s) => s.includes('**'))).toEqual([]);
+  });
+
+  it('跨表达式粗体支持前后都有文字的写法', () => {
+    const src = `<box><text>**msg：{kind} 对象**</text></box>`;
+    const bodies = ['const kind="PointCloud2"'];
+    const { getTree } = runCompiled(compileDilTemplate(bodies, src));
+    const bolds = findAll(getTree(), (n) => n.tag === 'bold');
+    expect(bolds.map((b) => b.children)).toEqual([['msg：', 'PointCloud2', ' 对象']]);
+    expect(collectStrings(getTree()).filter((s) => s.includes('**'))).toEqual([]);
+  });
+
+  it('跨表达式粗体支持多个表达式（如 **{a} / {b}**）', () => {
+    const src = `<box><text>**{idx+1} / {total}**</text></box>`;
+    const bodies = ['const idx=0', 'const total=5'];
+    const { getTree } = runCompiled(compileDilTemplate(bodies, src));
+    const bolds = findAll(getTree(), (n) => n.tag === 'bold');
+    expect(bolds.map((b) => b.children)).toEqual([[1, ' / ', 5]]);
+    expect(collectStrings(getTree()).filter((s) => s.includes('**'))).toEqual([]);
+  });
+
+  it('行内代码里的花括号按原样文本处理，不当作表达式', () => {
+    const src = `<box><text>**report.json**
+\`{"count": 65}\`</text></box>`;
+    const code = compileDilTemplate([], src);
+    expect(code).not.toContain('__dil.safe(() => ("count"');
+    const { getTree } = runCompiled(code);
+    expect(collectStrings(getTree()).join('')).toContain('{"count": 65}');
+  });
+
+  it('围栏里的花括号按原样文本处理，不当作表达式', () => {
+    const src = `<box>
+\`\`\`json
+{
+  "topic": "/imu"
+}
+\`\`\`
+</box>`;
+    const code = compileDilTemplate([], src);
+    expect(code).toContain('__dil.mdBlock(');
+    expect(code).not.toContain('__dil.safe(() => (');
+    const { getTree } = runCompiled(code);
+    const blocks = findAll(getTree(), (n) => n.tag === '__mdBlock');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].children[0]).toContain('"topic": "/imu"');
+  });
+
+  it('代码围栏文本编译成 mdBlock，不再走 mdInline', () => {
+    const src = `<box>
+  **遍历键**
+  \`\`\`python
+  for k in counts:
+      print(k)
+  \`\`\`
+</box>`;
+    const { getTree } = runCompiled(compileDilTemplate([], src));
+    const blocks = findAll(getTree(), (n) => n.tag === '__mdBlock');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].children[0]).toContain('```python');
+    const mdInlineTexts = findAll(getTree(), (n) => n.tag === '__mdInline').map((n) => String(n.children[0]));
+    expect(mdInlineTexts.filter((s) => s.includes('```'))).toEqual([]);
   });
 
   it('表达式抛异常时由 __dil.safe 兜底不崩溃', () => {

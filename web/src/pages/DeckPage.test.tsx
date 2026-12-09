@@ -169,6 +169,27 @@ describe('卡片集页', () => {
     expect(rowA.classList.contains('sel')).toBe(true);
   });
 
+  it('点目录面板的嵌套目录：展开所有上级目录并滚到该目录标题', async () => {
+    itemsArr = [
+      { id: 'A', deckId: 'd1', kind: 'section', position: 1, level: 1, title: '目录A', collapsed: true, createdAt: 1, updatedAt: 1 },
+      { id: 'B', deckId: 'd1', kind: 'section', position: 2, level: 2, title: '目录B', collapsed: true, createdAt: 1, updatedAt: 1 },
+      { id: 'c1', deckId: 'd1', kind: 'card', position: 3, cardType: 'note', front: '嵌套卡片', hint: '', back: '', color: 'default', createdAt: 1, updatedAt: 1, state: null },
+    ];
+    const main = document.createElement('main');
+    main.id = 'main';
+    main.scrollTo = vi.fn();
+    document.body.appendChild(main);
+    renderDeck();
+    await waitTitle();
+    fireEvent.click(screen.getByText('目录B'));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PATCH' && c.url === '/api/items/A' && (c.body as { collapsed?: boolean })?.collapsed === false)).toBe(true);
+      expect(calls.some((c) => c.method === 'PATCH' && c.url === '/api/items/B' && (c.body as { collapsed?: boolean })?.collapsed === false)).toBe(true);
+    });
+    await waitFor(() => expect(main.scrollTo).toHaveBeenCalled());
+    main.remove();
+  });
+
   it('新建目录沿用上次新建的级别，新建后改过级别的按改后的算', async () => {
     localStorage.removeItem('bnki.lastSection.d1');
     // 浮动工具栏挂在 #main 上

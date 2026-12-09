@@ -364,3 +364,75 @@ Chrome 扩展直接复用以下已有接口，不另造重复端点：
     1. 按 `prototype/chrome-extension-sidepanel.html` 实现连接状态检测、卡片集/目录两级选择器、原地新建目录、消息搜索与筛选（只选新增、全选、仅 AI、连选 / `Shift + 点击`、隐藏已保存）、保存进度与结果提示；
     2. 本地 `chrome.storage.local` 记住按 `conversationId` 关联的上次目标 `deckId`（与服务端 `lastSectionId` 配合实现一键续传）。
 
+---
+
+## 8. 卡片来源与关联对话（Sources）
+
+### 8.1 数据模型
+
+1. 新增 `sources` 表：
+   ```sql
+   CREATE TABLE IF NOT EXISTS sources (
+     id          TEXT PRIMARY KEY,
+     kind        TEXT NOT NULL DEFAULT 'url', -- 'chatgpt' | 'url'
+     external_id TEXT,                        -- ChatGPT 的 conversationId；普通链接为 NULL
+     url         TEXT NOT NULL,
+     title       TEXT NOT NULL DEFAULT '',
+     created_at  INTEGER NOT NULL,
+     updated_at  INTEGER NOT NULL
+   );
+   CREATE UNIQUE INDEX IF NOT EXISTS sources_kind_ext ON sources(kind, external_id) WHERE external_id IS NOT NULL;
+   ```
+2. `items` 表新增列（兼容旧库自动 `ALTER TABLE` 补列）：
+   - `source_id TEXT REFERENCES sources(id) ON DELETE SET NULL`
+   - `source_ref TEXT`（如 ChatGPT `messageId`）
+   - 索引：`CREATE INDEX IF NOT EXISTS items_source ON items(source_id) WHERE source_id IS NOT NULL;`
+3. **存量数据幂等回填**（`openDb` 内自动执行）：
+   - 扫描 `decks.display_cfg` 中的 `chatgptImports`（兼容旧字段 `chatgptImport`）。
+   - 对每个 `conversationId`，若 `sources` 中不存在 `(kind='chatgpt', external_id=conversationId)`，则插入一条 `url = 'https://chatgpt.com/c/' + conversationId`、`title = 'ChatGPT 对话'`。
+   - 对映射中的每个 `[messageId, entry]`，若对应卡片 `source_id IS NULL`，回填 `source_id` 与 `source_ref = messageId`。
+
+### 8.2 共享类型与工具（`@bnki/shared`）
+
+- 类型：`SourceKind = 'chatgpt' | 'url'`、`Source`、`DeckSource`（含 `cardCount`、`lastSyncedAt`）、`CardSource`（`id, kind, url, title, ref`）；`CardItem.source?: CardSource | null`。
+- 纯函数（`shared/src/source.ts`）：
+  - `parseChatgptConversationId(rawUrl: string): string | null`
+  - `cleanSourceUrl(rawUrl: string): string`（去掉空白与 `bnki_msg` 查询参数）
+  - `buildSourceJumpUrl(source: { kind: SourceKind; url: string; ref?: string | null }): string`（ChatGPT 来源带 `ref` 时附加 `?bnki_msg=<ref>`）
+
+### 8.3 服务端接口
+
+- **卡片返回**：`GET /api/decks/:id/items`、`GET /api/items/:id`、`POST /api/study/:deckId/session` 返回的卡片均带 `source: CardSource | null`。
+- **ChatGPT 导入** `POST /api/import/chatgpt`：
+  - 请求体增量支持 `url?: string`、`title?: string`（均为可选，向后兼容）。
+  - 优先取 `cleanSourceUrl(body.url)`，否则用 `https://chatgpt.com/c/${conversationId}`；标题优先取 `body.title` → `conversation.title` → `'ChatGPT 对话'`。
+  - 按 `(kind='chatgpt', external_id=conversationId)` upsert `sources`（已有记录时，新标题非空且不是 `'ChatGPT 对话'` 时更新 `title`，新 URL 非空时更新 `url`，刷新 `updated_at`）。
+  - 导入新建/更新/已存活的卡片均关联 `source_id = source.id`、`source_ref = msg.id`。
+- **卡片增改复制**：
+  - `POST /api/items` 与 `PATCH /api/items/:id` 支持可选字段：`sourceUrl?: string | null`、`sourceTitle?: string | null`、`sourceId?: string | null`、`sourceRef?: string | null`。
+    - 传 `sourceUrl === null` 或 `''`（且未传 `sourceId`）时清空 `source_id = NULL, source_ref = NULL`。
+    - 传非空 `sourceUrl` 时：先 `cleanSourceUrl`；用 `parseChatgptConversationId` 判断是否为 ChatGPT 链接：若是则按 `(kind='chatgpt', external_id=cid)` 复用或新建 `sources`；否则按 `(kind='url', url)` 复用或新建 `sources`（若传了 `sourceTitle` 一并写入）。
+  - `POST /api/items/:id/duplicate` 复制卡片时保留 `source_id`、`source_ref`。
+- **卡片集关联来源列表** `GET /api/decks/:id/sources`：
+  - 返回 `DeckSource[]`：该卡片集下未删除卡片所关联的全部来源，附带 `cardCount`（该卡片集内关联到该来源的未删除卡片数）和 `lastSyncedAt`（若 `display_cfg.chatgptImports[externalId]?.lastSyncedAt` 存在则带出，否则 `null`），按 `updatedAt DESC` 排序。
+- **修改来源** `PATCH /api/sources/:id`：
+  - 请求体 `{ title?: string; url?: string }`；更新 `sources` 的 `title`（trim）与 `url`（`cleanSourceUrl`，非空）及 `updated_at`，返回更新后的 `Source`。
+
+### 8.4 Chrome 扩展联动
+
+- `extension/sidepanel.js`：保存 `conversationUrl` 与 `conversationTitle`，并在 `POST /api/import/chatgpt` 请求体里传 `url` 与 `title`。
+- `extension/content.js`：页面加载及 SPA 路由变化时，检测 URL 查询参数 `bnki_msg=<messageId>`；存在时等待目标消息挂载（最长 15 秒，轮询 DOM），复用 `scrollToMessage(messageId)` 平滑滚动居中并高亮，随后用 `history.replaceState` 移除 URL 中的 `bnki_msg` 参数。
+
+### 8.5 前端 UI 图标与交互
+
+- **图标区分（消除 `🔗` 冲突）**：
+  - **复制卡片定位链接（站内）**：图标统一改为 `⌖`，title 为 `复制卡片定位链接`。
+  - **打开原对话 / 来源（站外）**：纯图标（小 SVG 外链图标，不在卡片上显示文字 URL），悬停 title 为 `打开原对话：${source.title}`（无标题或非 chatgpt 时为 `打开来源：${source.title || source.url}`），点击在新标签页打开 `buildSourceJumpUrl(source)`。
+- **展示位置**：
+  - **学习弹窗 `StudyModal.tsx`**：右上角操作栏顺序为 `[打开原对话图标（有来源时）]` `[⌖ 复制卡片定位链接]` `[✎ 编辑]` `[⋮ 更多]`。
+  - **卡片集网格 `DeckPage.tsx`**：小卡片（`mini-card`）有来源时，右上角显示低调小外链图标按钮（悬停清晰，点击 `stopPropagation` 直接打开原对话）。
+  - **右键菜单 `menus.tsx`**：有来源时显示 `打开原对话`；复制本卡链接文案为 `复制卡片定位链接`（图标 `⌖`）。
+  - **卡片集顶部「关联对话」入口 `DeckPage.tsx`**：当 `sources.length > 0` 时，顶部工具栏显示关联对话图标按钮（带数量角标），点击展开「关联对话」浮层列表（展示标题、卡片数、时间，支持：**按该对话筛选卡片**、**内联编辑标题/链接**、**打开对话 ↗**）；筛选激活时在卡片区上方显示筛选提示条与「清除筛选」按钮。
+  - **卡片编辑器 `EditorModal.tsx`**：提供来源链接输入/查看/清空入口（支持手工粘贴来源 URL）。
+
+
