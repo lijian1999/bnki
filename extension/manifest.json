@@ -34,6 +34,11 @@
   "content_scripts": [
     {
       "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+      "js": ["jump-capture.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
       "js": ["vendor/modern-screenshot.js", "content.js"],
       "run_at": "document_idle"
     }

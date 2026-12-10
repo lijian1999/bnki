@@ -323,45 +323,84 @@ async function loadConversation() {
   };
 }
 
-/** 滚动定位并高亮页面里的消息：平滑居中、淡蓝背景与蓝色描边，2.5 秒后还原内联样式。 */
-function scrollToMessage(messageId) {
+/** 按 messageId 查找页面里已挂载的消息节点。 */
+function findMessageElement(messageId) {
   const id = String(messageId || '');
-  if (!id) return { ok: true, found: false };
+  if (!id) return null;
   const escaped = CSS.escape(id);
-  const target =
+  return (
     document.querySelector(`[data-message-id="${escaped}"]`) ||
-    document.querySelector(`[data-response-body="${escaped}"]`);
+    document.querySelector(`[data-response-body="${escaped}"]`)
+  );
+}
+
+/** 滚动定位并高亮页面里的消息：平滑居中、蓝框光晕与淡蓝背景，3.5 秒后还原内联样式。 */
+function scrollToMessage(messageId) {
+  const target = findMessageElement(messageId);
   if (!target) return { ok: true, found: false };
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   const prevOutline = target.style.outline;
   const prevOffset = target.style.outlineOffset;
   const prevRadius = target.style.borderRadius;
   const prevBackground = target.style.backgroundColor;
+  const prevShadow = target.style.boxShadow;
   const prevTransition = target.style.transition;
-  target.style.transition = 'background-color 0.4s ease, outline-color 0.4s ease';
+  target.style.transition = 'background-color 0.4s ease, outline-color 0.4s ease, box-shadow 0.4s ease';
   target.style.outline = '2px solid #3b82f6';
   target.style.outlineOffset = '4px';
-  target.style.borderRadius = '10px';
-  target.style.backgroundColor = 'rgba(59, 130, 246, 0.18)';
+  target.style.borderRadius = '12px';
+  target.style.backgroundColor = 'rgba(59, 130, 246, 0.16)';
+  target.style.boxShadow = '0 0 0 6px rgba(59, 130, 246, 0.14)';
   setTimeout(() => {
     target.style.outline = prevOutline;
     target.style.outlineOffset = prevOffset;
     target.style.borderRadius = prevRadius;
     target.style.backgroundColor = prevBackground;
+    target.style.boxShadow = prevShadow;
     target.style.transition = prevTransition;
-  }, 2500);
+  }, 3500);
   return { ok: true, found: true };
 }
 
 // ---------- 跳转定位 ----------
 
-/** 从当前链接提取 `bnki_msg` 目标消息 id；不存在、空白或非法链接时返回 null。 */
+const PENDING_JUMP_KEY = 'bnki_pending_jump';
+const PENDING_JUMP_TTL_MS = 60000;
+
+/** 从链接提取 `bnki_msg` 目标消息 id（同时兼容查询参数与 hash）；不存在、空白或非法链接时返回 null。 */
 function jumpMessageId(rawUrl) {
   try {
-    const value = new URL(rawUrl).searchParams.get('bnki_msg');
+    const url = new URL(rawUrl);
+    let value = url.searchParams.get('bnki_msg');
+    if (!value && url.hash) {
+      value = new URLSearchParams(url.hash.replace(/^#/, '')).get('bnki_msg');
+    }
     if (typeof value !== 'string') return null;
     const trimmed = value.trim();
     return trimmed ? trimmed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+/** 读取 document_start 阶段捕获的待跳转消息（仅在同会话且 60 秒内有效）。 */
+function consumePendingJump() {
+  try {
+    const raw = sessionStorage.getItem(PENDING_JUMP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.messageId !== 'string' || !parsed.messageId.trim()) {
+      sessionStorage.removeItem(PENDING_JUMP_KEY);
+      return null;
+    }
+    if (typeof parsed.at === 'number' && Date.now() - parsed.at > PENDING_JUMP_TTL_MS) {
+      sessionStorage.removeItem(PENDING_JUMP_KEY);
+      return null;
+    }
+    const curCid = conversationId();
+    if (parsed.conversationId && curCid && parsed.conversationId !== curCid) return null;
+    sessionStorage.removeItem(PENDING_JUMP_KEY);
+    return parsed.messageId.trim();
   } catch (error) {
     return null;
   }
@@ -371,36 +410,142 @@ function jumpMessageId(rawUrl) {
 function stripJumpParam(rawUrl) {
   try {
     const url = new URL(rawUrl);
-    if (!url.searchParams.has('bnki_msg')) return rawUrl;
-    url.searchParams.delete('bnki_msg');
-    return url.toString();
+    let changed = false;
+    if (url.searchParams.has('bnki_msg')) {
+      url.searchParams.delete('bnki_msg');
+      changed = true;
+    }
+    if (url.hash && url.hash.includes('bnki_msg=')) {
+      const hp = new URLSearchParams(url.hash.replace(/^#/, ''));
+      if (hp.has('bnki_msg')) {
+        hp.delete('bnki_msg');
+        const nextHash = hp.toString();
+        url.hash = nextHash ? `#${nextHash}` : '';
+        changed = true;
+      }
+    }
+    return changed ? url.toString() : rawUrl;
   } catch (error) {
     return rawUrl;
   }
 }
 
-let lastJumpHref = '';
-
-/** 等待目标消息挂载（每 250ms 一次、最长 15 秒），定位高亮后清理 URL 参数。 */
-async function handleJumpMessage() {
-  const href = location.href;
-  const messageId = jumpMessageId(href);
-  if (!messageId || href === lastJumpHref) return;
-  lastJumpHref = href;
-  const cleanedUrl = stripJumpParam(href);
-  const escaped = CSS.escape(messageId);
-  const deadline = Date.now() + 15000;
-  while (Date.now() <= deadline) {
-    if (document.querySelector(`[data-message-id="${escaped}"]`)) {
-      scrollToMessage(messageId);
-      break;
+/** 若长对话虚拟化导致目标消息未挂载，从当前位置逐步向上滚动直到目标节点出现。 */
+async function revealVirtualizedMessage(messageId, deadline) {
+  const scroller = findScrollContainer();
+  if (!scroller) return null;
+  // 先给页面一点时间完成首屏挂载，再逐步向上探测
+  let step = 0;
+  let stuckAtTop = 0;
+  while (Date.now() <= deadline && step < 80) {
+    const found = findMessageElement(messageId);
+    if (found) return found;
+    const prevTop = scroller.scrollTop;
+    const delta = Math.max(scroller.clientHeight * 0.85, 600);
+    scroller.scrollTop = Math.max(0, prevTop - delta);
+    await sleep(180);
+    const foundAfter = findMessageElement(messageId);
+    if (foundAfter) return foundAfter;
+    if (scroller.scrollTop <= 1) {
+      stuckAtTop++;
+      if (stuckAtTop >= 3) break;
+      await sleep(300);
     }
-    await sleep(250);
+    step++;
   }
+  return findMessageElement(messageId);
+}
+
+/** 防止 ChatGPT 加载完成后的自动滚底或图片/组件展开把目标挤出视口：用户未手动滚动时再校准几次。 */
+function keepTargetCentered(messageId) {
+  let cancelled = false;
+  const cancel = () => {
+    cancelled = true;
+    cleanup();
+  };
+  const onKey = (e) => {
+    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) cancel();
+  };
+  const cleanup = () => {
+    window.removeEventListener('wheel', cancel, true);
+    window.removeEventListener('touchstart', cancel, true);
+    window.removeEventListener('keydown', onKey, true);
+  };
+  window.addEventListener('wheel', cancel, { capture: true, passive: true });
+  window.addEventListener('touchstart', cancel, { capture: true, passive: true });
+  window.addEventListener('keydown', onKey, { capture: true });
+
+  for (const delay of [550, 1200, 2100]) {
+    setTimeout(() => {
+      if (cancelled) return;
+      const el = findMessageElement(messageId);
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const inView = rect.top >= 40 && rect.bottom <= window.innerHeight - 40;
+      if (!inView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, delay);
+  }
+  setTimeout(cleanup, 2600);
+}
+
+let jumpRunning = false;
+let lastJumpKey = '';
+
+/** 等待目标消息挂载（含长对话虚拟化向上滚动探测），定位高亮并防止被自动滚底覆盖，最后清理 URL 参数。 */
+async function handleJumpMessage() {
+  if (jumpRunning) return;
+  const href = location.href;
+  const urlMsgId = jumpMessageId(href);
+  const messageId = urlMsgId || consumePendingJump();
+  if (!messageId) return;
+
+  const key = `${conversationId() || href}::${messageId}`;
+  if (key === lastJumpKey && !urlMsgId) return;
+  lastJumpKey = key;
+  jumpRunning = true;
+
   try {
-    history.replaceState(null, '', cleanedUrl);
-  } catch (error) {
-    // 清理失败不影响定位结果
+    // 若 URL 里还带着 bnki_msg，清理 sessionStorage 并记录干净 URL
+    try {
+      sessionStorage.removeItem(PENDING_JUMP_KEY);
+    } catch {
+      // 忽略
+    }
+    const deadline = Date.now() + 20000;
+
+    // 1. 先等待会话至少挂载出任意一条消息，同时直接检查目标是否已出现
+    let target = findMessageElement(messageId);
+    let anyMountedAt = null;
+    while (!target && Date.now() <= deadline) {
+      if (!anyMountedAt && document.querySelector('[data-message-id], [data-response-body]')) {
+        anyMountedAt = Date.now();
+      }
+      // 已有消息挂载满 1.2 秒仍找不到目标 → 可能是长对话虚拟化，向上滚动触发挂载
+      if (anyMountedAt && Date.now() - anyMountedAt >= 1200) {
+        target = await revealVirtualizedMessage(messageId, deadline);
+        break;
+      }
+      await sleep(200);
+      target = findMessageElement(messageId);
+    }
+
+    if (target) {
+      // 等首屏收尾再滚动，减少被 ChatGPT 首次自动滚底打断的概率
+      await sleep(250);
+      scrollToMessage(messageId);
+      keepTargetCentered(messageId);
+    }
+
+    const nowClean = stripJumpParam(location.href);
+    if (nowClean !== location.href) {
+      try {
+        history.replaceState(null, '', nowClean);
+      } catch (error) {
+        // 清理失败不影响定位结果
+      }
+    }
+  } finally {
+    jumpRunning = false;
   }
 }
 
