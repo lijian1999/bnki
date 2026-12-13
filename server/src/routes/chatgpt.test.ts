@@ -1124,6 +1124,53 @@ const questions = [
     expect(front).toContain('| Order.java | 新 | 新 |');
   });
 
+  it('表格单元格里的 <icon> 转成行内字形，不破坏表格结构', async () => {
+    const deckId = insertDeck();
+    const md = [
+      '| 范围 | 当前目标自己使用 | 传递给依赖它的目标 |',
+      '|---|:---:|:---:|',
+      '| `PRIVATE` | <icon name="check" color="success"/> | <icon name="x" color="secondary"/> |',
+      '| `PUBLIC` | <icon name="check" color="success"/> | <icon name="check" color="success"/> |',
+      '| `INTERFACE` | <icon name="x" color="secondary"/> | <icon name="check" color="success"/> |',
+    ].join('\n');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conversation([md]) },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ cards: 1, media: 0, fallback: 0 });
+    expect(body.issues).toEqual([]);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    // 每行都必须是完整的表格行，图标以字形留在单元格里
+    expect(front).toContain('| `PRIVATE` | <span data-tc="green">✓</span> | <span data-tc="grey">✗</span> |');
+    expect(front).toContain('| `INTERFACE` | <span data-tc="grey">✗</span> | <span data-tc="green">✓</span> |');
+    expect(front).not.toMatch(/media\//);
+    expect(front.split('\n').filter((l: string) => l.startsWith('|')).length).toBe(5);
+  });
+
+  it('表格单元格里的视觉组件用截图内联，不把表格拆散', async () => {
+    const deckId = insertDeck();
+    const text = '| 图 | 说明 |\n|---|---|\n| <AsyncImage query="图" aspectRatio="16:9"/> | 示意图 |';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: {
+        deckId,
+        source: 'json',
+        conversation: conversation([text]),
+        images: [{ messageId: 'a0', domIndex: 0, type: 'component', dataUrl: PNG_DATA_URL }],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.issues).toEqual([]);
+    const front = (ctx.db.prepare(`SELECT front FROM items WHERE deck_id = ? AND kind = 'card'`).get(deckId) as any).front;
+    expect(front).toContain('| ![](media/');
+    expect(front.split('\n').filter((l: string) => l.includes('media/')).length).toBe(1);
+  });
+
   it('含 <button> 的 <box> 交互式组件不会被误判为选择题，正常存为 widget 且截图不错位', async () => {
     const deckId = insertDeck();
     const text = `## 5. reset：移动分支指针

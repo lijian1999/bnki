@@ -1961,6 +1961,80 @@ function splitTableCells(line: string): string[] {
   return parts.slice(1, -1);
 }
 
+/**
+ * 图标名 → 字形。`<icon>` 是行内原子元素，不截图、不当块级组件：
+ * 表格单元格里的 ✓/✗ 必须留在同一行，否则整张表会被空行拆散。
+ */
+const ICON_GLYPHS: Record<string, string> = {
+  check: '✓',
+  'check-circle': '✓',
+  'check-circle-filled': '✓',
+  'circle-check': '✓',
+  x: '✗',
+  'x-circle': '✗',
+  close: '✗',
+  plus: '+',
+  minus: '−',
+  'arrow-up': '↑',
+  'arrow-down': '↓',
+  'arrow-left': '←',
+  'arrow-right': '→',
+  'arrow-down-up': '↕',
+  'chevron-up': '▴',
+  'chevron-down': '▾',
+  'chevron-left': '◂',
+  'chevron-right': '▸',
+  info: 'ⓘ',
+  'alert-triangle': '⚠',
+  'alert-circle': '⚠',
+  clock: '◷',
+  star: '★',
+  heart: '♥',
+  file: '▤',
+  folder: '▣',
+};
+
+/** 图标颜色 → 卡片 Markdown 支持的 data-tc 色调（success 绿、secondary 灰，与网页一致）。 */
+function iconTone(name: string): string {
+  switch (name) {
+    case 'success':
+      return 'green';
+    case 'danger':
+      return 'red';
+    case 'info':
+      return 'blue';
+    case 'secondary':
+      return 'grey';
+    default:
+      return '';
+  }
+}
+
+/** 把认得出的 `<icon>` 转成行内字形；认不出返回 null，交给组件沙箱渲染。 */
+function iconMarkdown(node: DilNode): string | null {
+  const glyph = ICON_GLYPHS[strAttr(node, 'name')];
+  if (!glyph) return null;
+  const tone = iconTone(strAttr(node, 'color'));
+  return tone ? `<span data-tc="${tone}">${glyph}</span>` : glyph;
+}
+
+/** 当前缓冲区是否停在一条尚未结束的表格行里（最后一行以 `|` 开头）。 */
+function inTableRow(buf: string): boolean {
+  return /(?:^|\n)[ \t]*\|[^\r\n]*$/.test(buf);
+}
+
+/** 与网页端采集脚本的 TEXTISH 保持一致：这类组件转文字，不截图。 */
+const TEXTISH_TAGS = new Set(['text', 'title', 'list', 'list-item', 'table', 'blockquote', 'divider']);
+
+/** 该节点是否要消费一张网页截图（视觉类组件，排除文字类与选择题）。 */
+function isVisualNode(node: DilNode): boolean {
+  if (node.type !== 'tag') return false;
+  const tag = node.tag ?? '';
+  if (TEXTISH_TAGS.has(tag)) return false;
+  if (tag === 'box' && isChoiceBox(node)) return false;
+  return tag !== 'radio-group' && tag !== 'radio' && tag !== 'button';
+}
+
 /** 表格完整性：每个表格块里，每一行的单元格数必须等于表头列数。 */
 function brokenTableCount(md: string): number {
   const lines = md.split('\n');
@@ -2090,9 +2164,38 @@ export function renderAnswerMarkdownWithImages(
       continue;
     }
 
+    // 图标同样是行内元素（表格里的 ✓/✗ 最常见），转成字形拼回当前行。
+    // 认不出名字的图标仍走组件沙箱；但表格行里不能放块级组件，退回圆点。
+    if (tag === 'icon') {
+      const md = iconMarkdown(node);
+      if (md) {
+        buf += md;
+        continue;
+      }
+      if (inTableRow(buf)) {
+        buf += '•';
+        continue;
+      }
+    }
+
     // 表格单元格里的 <text color="...">...</text> 必须留在当前行，不能 flush 断行把表格拆烂。
-    if (tag === 'text' && /(?:^|\n)[ \t]*\|[^\r\n]*$/.test(buf)) {
+    if (tag === 'text' && inTableRow(buf)) {
       buf += fallbackText(node).replace(/\s*\r?\n\s*/g, ' ').trim();
+      continue;
+    }
+
+    // 表格行还没闭合时，视觉节点也只能留在行内：另起一块会在行中间插空行，把整张表拆散。
+    // 只处理会被网页截图的节点，文字类组件（list/title 等）本来就不会出现在单元格里。
+    if (inTableRow(buf) && isVisualNode(node)) {
+      const path = takeImage('component');
+      visualNodes++;
+      if (path) {
+        componentImages++;
+        buf += `![](${path})`;
+      } else {
+        fallback++;
+        buf += fallbackText(node).replace(/\s*\r?\n\s*/g, ' ').trim() || '〔图示〕';
+      }
       continue;
     }
 
