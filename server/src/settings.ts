@@ -41,7 +41,13 @@ export function putSettings(db: DB, patch: Partial<Settings>, dataDir = ''): Set
       if (ENUMS[key] && !ENUMS[key]!.includes(v)) throw badRequest(`bad value: ${k}`);
       const r = RANGES[key];
       if (r && ((v as number) < r[0] || (v as number) > r[1])) throw badRequest(`out of range: ${k}`);
-      stmt.run(key, JSON.stringify(v));
+      // LLM 接口地址与模型名称写入前去掉首尾空白；接口地址必须是 http(s)。
+      let value = v;
+      if (key === 'llmBaseUrl' || key === 'llmModel') value = String(v).trim();
+      if (key === 'llmBaseUrl' && value !== '' && !/^https?:\/\//i.test(String(value))) {
+        throw badRequest('llmBaseUrl 必须以 http:// 或 https:// 开头');
+      }
+      stmt.run(key, JSON.stringify(value));
     }
   });
   tx();

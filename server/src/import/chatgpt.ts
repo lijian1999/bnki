@@ -1710,6 +1710,17 @@ export function selectConversationMessages(conversation: unknown, messageIds?: s
   return out;
 }
 
+/** 从对话主线取出全部可见非空的用户与 AI 消息（时间正序）。 */
+export function selectAllConversationMessages(conversation: unknown): ChatgptMessage[] {
+  const conv = conversation as Record<string, unknown>;
+  const out: ChatgptMessage[] = [];
+  for (const item of extractMainline(conv)) {
+    const m = normalizeMessage(item);
+    if (m) out.push(m);
+  }
+  return out;
+}
+
 /** 用户消息原文作为卡片正面：规范化换行、去掉首尾空白，不走 DIL 解析。 */
 export function renderUserMessageMarkdown(text: string): string {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
@@ -1737,6 +1748,19 @@ export interface RenderWithImagesOptions {
   saveWidget?: (payload: DilWidgetPayload) => { hash: string; path: string; created: boolean };
   /** 当前回答的消息 id，写进组件档案便于溯源。 */
   messageId?: string;
+  /** 共享截图队列：两段渲染共用同一个池，避免前后段抢图错位。 */
+  imagePool?: Map<string, CapturedImage[]>;
+}
+
+/** 把截图按 domIndex 升序、type 分组，供多段渲染共享消费。 */
+export function buildImagePool(images: CapturedImage[]): Map<string, CapturedImage[]> {
+  const pool = new Map<string, CapturedImage[]>();
+  for (const im of [...images].sort((a, b) => a.domIndex - b.domIndex)) {
+    const list = pool.get(im.type) ?? [];
+    list.push(im);
+    pool.set(im.type, list);
+  }
+  return pool;
 }
 
 /** 卡片体检：结构性质检查，不针对某个具体组件。 */
@@ -2089,12 +2113,8 @@ export function renderAnswerMarkdownWithImages(
   const bodyEnv = bodies.length ? extractBodyEnv(bodies) : {};
 
   // 按类型分组，组内保持 DOM 顺序；每个节点按类型取下一张。
-  const byType = new Map<string, CapturedImage[]>();
-  for (const im of [...images].sort((a, b) => a.domIndex - b.domIndex)) {
-    const list = byType.get(im.type) ?? [];
-    list.push(im);
-    byType.set(im.type, list);
-  }
+  // 双段渲染时由调用方传入共享池，保证评价段与正文段按文档顺序消费截图。
+  const byType = opts.imagePool ?? buildImagePool(images);
 
   let media = 0;
   let fallback = 0;

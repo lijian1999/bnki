@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { buildApp } from '../app';
 import { renderMarkdown } from '@bnki/shared/markdown';
 import type { Ctx } from '../app';
+import type { ChatgptAnalyzeResult } from '@bnki/shared';
 
 let tmpDir: string;
 let app: any;
@@ -17,6 +18,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await app.close();
   fs.rmSync(tmpDir, { recursive: true });
 });
@@ -1589,5 +1591,336 @@ describe('POST /api/import/chatgpt 同一卡片集多段会话', () => {
     expect(statusA.json().savedMessageIds).toEqual(['a-a0']);
     expect(statusB.json().savedMessageIds).toEqual(['a-b0']);
     expect(itemOrder(deckId)).toEqual(['会话 A 的回答', '会话 B 的回答']);
+  });
+});
+
+describe('ChatGPT 问答合卡（qaMerge）与分析接口', () => {
+  const LONG_QUESTION = `${'我想换个方向追问一下，'.repeat(12)}那镜像和容器到底有什么区别？`;
+  const QA_MESSAGES: { id: string; role: 'user' | 'assistant'; text: string }[] = [
+    { id: 'u0', role: 'user', text: '开始' },
+    { id: 'a1', role: 'assistant', text: '第一轮讲解。\n\n思考题：什么是容器？' },
+    { id: 'u2', role: 'user', text: '容器是隔离的运行环境。' },
+    { id: 'a3', role: 'assistant', text: '回答得很好，基本正确。\n\n## 二、镜像\n\n镜像是只读模板。' },
+    { id: 'u4', role: 'user', text: '继续' },
+    { id: 'a5', role: 'assistant', text: '我们继续。\n\n思考题：镜像和容器是什么关系？' },
+    { id: 'u6', role: 'user', text: LONG_QUESTION },
+    { id: 'a7', role: 'assistant', text: '这是新问题的回答。\n\n## 回答\n\n区别如下。' },
+  ];
+
+  function cardRows(deckId: string): any[] {
+    return ctx.db.prepare(
+      `SELECT id, card_type, front, back, source_ref FROM items
+       WHERE deck_id = ? AND kind = 'card' AND deleted_at IS NULL ORDER BY position, id`,
+    ).all(deckId) as any[];
+  }
+
+  it('分析接口默认设置下走规则，识别开场白、问答合卡、流程词与评价切分行', async () => {
+    const conv = customConversation('conv-analyze', QA_MESSAGES);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt/analyze',
+      payload: { conversation: conv },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as ChatgptAnalyzeResult;
+    expect(body.source).toBe('rule');
+    expect(body.items.map((i) => [i.messageId, i.action, i.reason])).toEqual([
+      ['u0', 'card', 'opening'],
+      ['a1', 'card', 'assistant'],
+      ['u2', 'merge_to_prev', 'answer'],
+      ['a3', 'card', 'assistant'],
+      ['u4', 'skip', 'command'],
+      ['a5', 'card', 'assistant'],
+      ['u6', 'card', 'question'],
+      ['a7', 'card', 'assistant'],
+    ]);
+    expect(body.items[2]).toMatchObject({ targetAssistantId: 'a1' });
+    expect(body.items[3].evalEndLine).toBe(1);
+    expect(body.items[3].evalSnippet).toBe('回答得很好，基本正确。');
+    expect(body.items[7].evalEndLine).toBeNull();
+  });
+
+  it('开启本地 LLM 并 mock fetch 时返回 llm；失败时降级 rule', async () => {
+    const conv = customConversation('conv-analyze-llm', QA_MESSAGES);
+    await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      payload: { llmEnabled: true, llmBaseUrl: 'http://127.0.0.1:12345/v1', llmModel: 'local-model' },
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              items: QA_MESSAGES.map((m) => ({
+                messageId: m.id,
+                action: m.role === 'assistant' ? 'card' : (m.id === 'u2' ? 'merge_to_prev' : m.id === 'u4' ? 'skip' : 'card'),
+                reason: m.role === 'assistant' ? 'assistant' : (m.id === 'u0' ? 'opening' : m.id === 'u2' ? 'answer' : m.id === 'u4' ? 'command' : 'question'),
+                evalEndLine: m.id === 'a3' ? 1 : null,
+              })),
+            }),
+          },
+        }],
+      }),
+    })));
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt/analyze',
+      payload: { conversation: conv },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect((ok.json() as ChatgptAnalyzeResult).source).toBe('llm');
+
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new Error('ECONNREFUSED');
+    }));
+    const fail = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt/analyze',
+      payload: { conversation: conv },
+    });
+    expect(fail.statusCode).toBe(200);
+    const body = fail.json() as ChatgptAnalyzeResult;
+    expect(body.source).toBe('rule');
+    expect(body.warning).toContain('ECONNREFUSED');
+  });
+
+  it('完整多轮对话一次性导入：开场白、问答合卡、评价剥离、流程词与长篇新提问', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-full', QA_MESSAGES);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, qaMerge: true },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 6, created: 6, updated: 0, skipped: 0 });
+
+    const rows = cardRows(deckId);
+    expect(rows.length).toBe(6);
+    expect(rows.map((r) => r.source_ref)).toEqual(['u0', 'a1', 'a3', 'a5', 'u6', 'a7']);
+
+    // 开场白独立 note 卡
+    expect(rows[0]).toMatchObject({ card_type: 'note', front: '开始', back: '' });
+
+    // 问答合卡：正面是 AI 原文，背面是我的回答 + 下一条 AI 的评价段
+    expect(rows[1].card_type).toBe('qa');
+    expect(rows[1].front).toContain('第一轮讲解。');
+    expect(rows[1].front).toContain('思考题：什么是容器？');
+    expect(rows[1].back).toContain('> **我的回答**：容器是隔离的运行环境。');
+    expect(rows[1].back).toContain('回答得很好，基本正确。');
+
+    // 下一张卡正面从 ## 开始，不残留评价段
+    expect(rows[2].card_type).toBe('note');
+    expect(rows[2].front.startsWith('## 二、镜像')).toBe(true);
+    expect(rows[2].front).not.toContain('回答得很好');
+
+    // 流程词跳过，不建卡
+    expect(rows.some((r) => r.source_ref === 'u4')).toBe(false);
+
+    // 长篇新提问独立 note 卡，其回答不被错切
+    expect(rows[4]).toMatchObject({ card_type: 'note', front: LONG_QUESTION, back: '' });
+    expect(rows[5].front).toContain('这是新问题的回答。');
+    expect(rows[5].front).toContain('## 回答');
+  });
+
+  it('增量同步：老卡原地升级为 qa，新卡正面裁掉评价段，status 包含合并的用户消息', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-inc', QA_MESSAGES.slice(0, 4));
+
+    const first = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u0', 'a1'] },
+    });
+    expect(first.statusCode).toBe(200);
+    const a1Before = ctx.db.prepare(
+      `SELECT id, card_type FROM items WHERE deck_id = ? AND source_ref = 'a1'`,
+    ).get(deckId) as any;
+    expect(a1Before.card_type).toBe('note');
+
+    const second = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u2', 'a3'], qaMerge: true },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toMatchObject({ created: 1, updated: 1, skipped: 0 });
+
+    const a1After = ctx.db.prepare(
+      `SELECT card_type, front, back FROM items WHERE id = ?`,
+    ).get(a1Before.id) as any;
+    expect(a1After.card_type).toBe('qa');
+    expect(a1After.front).toContain('第一轮讲解。');
+    expect(a1After.back).toContain('> **我的回答**：容器是隔离的运行环境。');
+    expect(a1After.back).toContain('回答得很好，基本正确。');
+
+    const a3Row = ctx.db.prepare(
+      `SELECT front FROM items WHERE deck_id = ? AND source_ref = 'a3'`,
+    ).get(deckId) as any;
+    expect(a3Row.front.startsWith('## 二、镜像')).toBe(true);
+    expect(a3Row.front).not.toContain('回答得很好');
+
+    const status = await app.inject({
+      method: 'GET',
+      url: `/api/import/chatgpt/status?deckId=${deckId}&conversationId=conv-qa-inc`,
+    });
+    expect(status.statusCode).toBe(200);
+    expect(status.json().savedMessageIds).toEqual(expect.arrayContaining(['a1', 'u2', 'a3']));
+  });
+
+  it('人工修改过老卡背面后再次同步：不覆盖且计入 skipped，评价段不剥离', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-edit', QA_MESSAGES.slice(0, 4));
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u0', 'a1'] },
+    });
+    const a1 = ctx.db.prepare(
+      `SELECT id FROM items WHERE deck_id = ? AND source_ref = 'a1'`,
+    ).get(deckId) as any;
+    ctx.db.prepare('UPDATE items SET back = ? WHERE id = ?').run('人工修改的背面', a1.id);
+
+    const second = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u2', 'a3'], qaMerge: true },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toMatchObject({ created: 1, updated: 0, skipped: 1 });
+
+    const a1After = ctx.db.prepare(`SELECT back FROM items WHERE id = ?`).get(a1.id) as any;
+    expect(a1After.back).toBe('人工修改的背面');
+    const a3 = ctx.db.prepare(
+      `SELECT front FROM items WHERE deck_id = ? AND source_ref = 'a3'`,
+    ).get(deckId) as any;
+    expect(a3.front).toContain('回答得很好，基本正确。');
+    expect(a3.front).toContain('## 二、镜像');
+  });
+
+  it('目标 AI 已软删除时，用户消息安全降级为独立 note 卡且不报错', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-deleted', QA_MESSAGES.slice(0, 4));
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u0', 'a1'] },
+    });
+    const a1 = ctx.db.prepare(
+      `SELECT id FROM items WHERE deck_id = ? AND source_ref = 'a1'`,
+    ).get(deckId) as any;
+    ctx.db.prepare('UPDATE items SET deleted_at = ? WHERE id = ?').run(1_700_000_000_001, a1.id);
+
+    const second = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['u2', 'a3'], qaMerge: true },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toMatchObject({ created: 2, updated: 0, skipped: 0 });
+
+    const u2 = ctx.db.prepare(
+      `SELECT card_type, front, back FROM items WHERE deck_id = ? AND source_ref = 'u2' AND deleted_at IS NULL`,
+    ).get(deckId) as any;
+    expect(u2.card_type).toBe('note');
+    expect(u2.front).toContain('容器是隔离的运行环境。');
+    expect(u2.back).toBe('');
+
+    const a3 = ctx.db.prepare(
+      `SELECT front FROM items WHERE deck_id = ? AND source_ref = 'a3'`,
+    ).get(deckId) as any;
+    expect(a3.front).toContain('回答得很好，基本正确。');
+    expect(a3.front).toContain('## 二、镜像');
+  });
+
+  it('qaMerge 为 false 时保持旧行为逐条建 note 卡', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-off', QA_MESSAGES.slice(0, 4));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: {
+        deckId,
+        source: 'json',
+        conversation: conv,
+        messageIds: ['u0', 'a1', 'u2', 'a3'],
+        qaMerge: false,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cards: 4, created: 4, updated: 0, skipped: 0 });
+    const rows = cardRows(deckId);
+    expect(rows.length).toBe(4);
+    expect(rows.every((r) => r.card_type === 'note')).toBe(true);
+    expect(rows[1].back).toBe('');
+    expect(rows[3].front).toContain('回答得很好，基本正确。');
+  });
+
+  it('qaMerge 未传时同样保持旧行为（只导入 AI 回答）', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-absent', QA_MESSAGES.slice(0, 4));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv },
+    });
+    expect(res.statusCode).toBe(200);
+    const rows = cardRows(deckId);
+    expect(rows.length).toBe(2);
+    expect(rows.map((r) => r.source_ref)).toEqual(['a1', 'a3']);
+    expect(rows.every((r) => r.card_type === 'note')).toBe(true);
+  });
+
+  it('先导 [a1, u2] 再仅增量导入 [a3] 时，a1 背面补全评价且 a3 正面裁掉评价', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-inc-a3', QA_MESSAGES.slice(0, 4));
+    const r1 = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a1', 'u2'], qaMerge: true },
+    });
+    expect(r1.statusCode).toBe(200);
+    const a1Before = cardRows(deckId).find((r) => r.source_ref === 'a1');
+    expect(a1Before.card_type).toBe('qa');
+    expect(a1Before.back).toBe('> **我的回答**：容器是隔离的运行环境。');
+
+    const r2 = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a3'], qaMerge: true },
+    });
+    expect(r2.statusCode).toBe(200);
+    expect(r2.json()).toMatchObject({ created: 1, updated: 1, skipped: 0 });
+    const rows = cardRows(deckId);
+    const a1After = rows.find((r) => r.source_ref === 'a1');
+    const a3After = rows.find((r) => r.source_ref === 'a3');
+    expect(a1After.back).toContain('> **我的回答**：容器是隔离的运行环境。');
+    expect(a1After.back).toContain('回答得很好，基本正确。');
+    expect(a3After.front).not.toContain('回答得很好');
+    expect(a3After.front).toContain('## 二、镜像');
+  });
+
+  it('仅重导已合并的 a1（未勾选 u2/a3）时保留既有背面不降级为 note', async () => {
+    const deckId = insertDeck();
+    const conv = customConversation('conv-qa-resync-a1', QA_MESSAGES.slice(0, 4));
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a1', 'u2', 'a3'], qaMerge: true },
+    });
+    const r2 = await app.inject({
+      method: 'POST',
+      url: '/api/import/chatgpt',
+      payload: { deckId, source: 'json', conversation: conv, messageIds: ['a1'], qaMerge: true },
+    });
+    expect(r2.statusCode).toBe(200);
+    expect(r2.json()).toMatchObject({ created: 0, updated: 0, skipped: 1 });
+    const a1 = cardRows(deckId).find((r) => r.source_ref === 'a1');
+    expect(a1.card_type).toBe('qa');
+    expect(a1.back).toContain('回答得很好，基本正确。');
   });
 });
