@@ -195,7 +195,38 @@ export interface Settings {
   ttsScope: TtsScope;
   ttsLangFilter: TtsLangFilter;
   ttsMode: TtsMode;
+  llmEnabled: boolean; // 是否启用本地 LLM 智能切分
+  llmBaseUrl: string; // OpenAI 兼容接口根地址，如 http://127.0.0.1:12345/v1；空串表示未配置
+  llmModel: string; // 模型 ID；空串表示未配置
+  llmApiKey: string; // 可选 API Key；空串表示无鉴权或按需留空
   dataDir: string; // 只读，服务端填
+}
+
+/** ChatGPT 问答合卡：每条消息的处理动作与原因。 */
+export type ChatgptMessageAction = 'card' | 'merge_to_prev' | 'skip';
+export type ChatgptMessageReason = 'opening' | 'answer' | 'question' | 'command' | 'assistant';
+
+export interface ChatgptPlanItem {
+  messageId: string;
+  role: 'user' | 'assistant';
+  action: ChatgptMessageAction;
+  reason: ChatgptMessageReason;
+  /** 当 action === 'merge_to_prev' 时，归属的上一条 AI 消息 id。 */
+  targetAssistantId?: string | null;
+  /**
+   * 仅对 assistant 有效：若本条 AI 开头包含对上一轮用户回答的评价/解析，
+   * 表示 0-based 结束行号（含该行）；evalEndLine + 1 起为本条新知识点正面。
+   * null / 省略表示不拆分。
+   */
+  evalEndLine?: number | null;
+  /** 仅用于侧边栏展示的评价段截断预览（最多 80 字）。 */
+  evalSnippet?: string;
+}
+
+export interface ChatgptAnalyzeResult {
+  source: 'llm' | 'rule';
+  warning?: string;
+  items: ChatgptPlanItem[];
 }
 
 export type ReviewLogKind = 'grade' | 'practice' | 'manual' | 'master' | 'unmaster' | 'reset';

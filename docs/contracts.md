@@ -435,4 +435,113 @@ Chrome 扩展直接复用以下已有接口，不另造重复端点：
   - **卡片集顶部「关联对话」入口 `DeckPage.tsx`**：当 `sources.length > 0` 时，顶部工具栏显示关联对话图标按钮（带数量角标），点击展开「关联对话」浮层列表（展示标题、卡片数、时间，支持：**按该对话筛选卡片**、**内联编辑标题/链接**、**打开对话 ↗**）；筛选激活时在卡片区上方显示筛选提示条与「清除筛选」按钮。
   - **卡片编辑器 `EditorModal.tsx`**：提供来源链接输入/查看/清空入口（支持手工粘贴来源 URL）。
 
+---
+
+## 9. ChatGPT 问答合卡、评价剥离与本地 LLM 智能切分约定
+
+> 将 ChatGPT 学习模式对话中的「上一条 AI 讲解/提问 + 用户回答 + 下一条 AI 开头评价解析」自动合并为 `qa` 问答卡，支持规则引擎秒出预览、本地 OpenAI 兼容 LLM 结构化切分校对（只判切分点，不改写原文）、Chrome 侧边栏单条微调与老卡增量升级。
+
+### 9.1 共享设置与类型（`@bnki/shared`）
+
+- `Settings` 新增 4 个字段（默认值均为留空/关闭，向后兼容）：
+  - `llmEnabled: boolean`（默认 `false`）
+  - `llmBaseUrl: string`（默认 `''`，OpenAI 兼容接口根地址，如 `http://127.0.0.1:12345/v1`）
+  - `llmModel: string`（默认 `''`，模型 ID）
+  - `llmApiKey: string`（默认 `''`，可选鉴权密钥）
+- 导出类型：
+  - `ChatgptMessageAction = 'card' | 'merge_to_prev' | 'skip'`
+  - `ChatgptMessageReason = 'opening' | 'answer' | 'question' | 'command' | 'assistant'`
+  - `ChatgptPlanItem`:
+    ```ts
+    {
+      messageId: string;
+      role: 'user' | 'assistant';
+      action: ChatgptMessageAction;
+      reason: ChatgptMessageReason;
+      targetAssistantId?: string | null;
+      evalEndLine?: number | null; // 0-based 含该行；evalEndLine + 1 起为本条新知识点正面
+      evalSnippet?: string;        // 评价段前 80 字预览
+    }
+    ```
+  - `ChatgptAnalyzeResult = { source: 'llm' | 'rule'; warning?: string; items: ChatgptPlanItem[] }`
+
+### 9.2 设置校验与连通性测试接口（`server/src/settings.ts`、`server/src/routes/settings.ts`）
+
+- `PUT /api/settings` 校验新字段：
+  - `llmEnabled` 必须是 `boolean`；`llmBaseUrl`、`llmModel`、`llmApiKey` 必须是 `string`（`llmBaseUrl` 与 `llmModel` 存入前 `trim()`；`llmBaseUrl` 非空时必须以 `http://` 或 `https://` 开头，否则返回 400）。
+- 新增 `POST /api/settings/llm/test`：
+  - 请求体可选 `{ llmBaseUrl?: string; llmModel?: string; llmApiKey?: string }`；省略的字段从当前数据库 `settings` 读取。
+  - 若 `llmBaseUrl` 或 `llmModel` 为空，返回 400（`请先填写接口地址与模型名称`）。
+  - 向 `${baseUrl.replace(/\/+$/, '')}/chat/completions` 发送一次极简非流式测试请求（`messages: [{ role: 'user', content: 'Reply OK' }]`, `max_tokens: 256`, `stream: false`, `temperature: 0`，超时 15 秒；若有 `llmApiKey` 则带 `Authorization: Bearer <key>`）。
+  - 响应 200 且返回合法 JSON（含 `choices[0].message`，且 `content` 或 `reasoning_content` 非空）时返回 `{ ok: true, latencyMs: number, model: string }`；否则返回 200 `{ ok: false, error: string }`（不抛 500，便于前端直接展示失败原因）。
+
+### 9.3 切分分析与导入接口（`server/src/import/chatgptPair.ts`、`server/src/routes/io.ts`）
+
+#### 9.3.1 分析接口：`POST /api/import/chatgpt/analyze`
+
+- 请求体：`{ conversation: unknown }`（缺少 `conversation` 或非对象返回 400）。
+- 行为：
+  1. 提取主线全部可见非空的 `user` / `assistant` 消息（正序）。
+  2. 先用确定性规则 `analyzeConversationByRules(messages)` 产出基准 `ChatgptPlanItem[]`：
+     - 首条 `user` 消息 → `action: 'card', reason: 'opening'`；
+     - 流程短语（trim 后匹配常见短指令，如 `开始/继续/好/好的/明白/懂了/了解/收到/下一题/下一个/继续吧/行/可以/OK/go/start` 及末尾标点）→ `action: 'skip', reason: 'command'`；
+     - 长篇新提问（无上一条 AI、或上一条 AI 末尾不含提问信号、或用户消息长度 ≥ 120 字且含问号 `?`/`？`）→ `action: 'card', reason: 'question'`；
+     - 其余紧跟带提问信号的上一条 AI 之后的用户消息 → `action: 'merge_to_prev', reason: 'answer', targetAssistantId: prevAssistant.id`；
+     - 紧跟一条 `merge_to_prev` 用户消息之后的 AI 消息：查找其正文中首个不在代码块（` ``` ` / `~~~`）与 DIL 块标签内的 Markdown 标题行（`^#{1,3}\s+`），若该行之前存在非空文本，则设 `evalEndLine = headingLineIdx - 1` 并生成 `evalSnippet`（去掉 Markdown 标记折叠空白，截断 80 字）；否则 `evalEndLine = null`。
+  3. 若设置中 `llmEnabled === true` 且 `llmBaseUrl`、`llmModel` 均非空，则调用 `analyzeConversationWithLlm`：
+     - 将每条消息的 DIL 块折叠成 `[图示]`、AI 消息按 0-based 行号标注 `L0: ...`，向 OpenAI 兼容 `/chat/completions` 发一次请求（`temperature: 0`, `max_tokens: 4096`, `stream: false`, 超时 30 秒），要求仅返回 JSON（每条消息的 `action` / `reason` / `evalEndLine`）。
+     - 严格校验返回结果：未知 `messageId` 忽略；`merge_to_prev` 必须存在前序 `assistant` 否则降级为 `card`；`evalEndLine` 若越界、或切在代码块内部、或切在未闭合的顶层 DIL 标签内部、或会导致剩余正文为空，则修正或回退为该条的规则值。
+     - 成功返回 `{ source: 'llm', items }`；任何网络/超时/解析失败均静默降级返回 `{ source: 'rule', warning, items: ruleItems }`。
+
+#### 9.3.2 扩展导入接口：`POST /api/import/chatgpt`
+
+- 请求体新增可选字段（省略时 100% 保持既有行为）：
+  ```ts
+  {
+    qaMerge?: boolean;          // 默认 false；为 true 时按问答合卡模式组装卡片
+    plan?: ChatgptPlanItem[];   // 可选；侧边栏传入用户确认/微调后的切分方案；省略时由服务端按规则自动生成
+  }
+  ```
+- 问答合卡模式（`qaMerge === true`）规则：
+  1. **消息与计划对齐**：从 `conversation` 主线取出全部消息 `allMessages`，按 `messageIds`（若传入）确定本次选中集合 `selectedSet`；若未传 `plan` 则对 `allMessages` 调用 `analyzeConversationByRules` 生成。
+  2. **背面组装格式**：
+     - 对每张 AI 卡片 `A`，收集本次选中且 `action === 'merge_to_prev'` 且 `targetAssistantId === A.id` 的用户消息列表 `mergedUsers`，以及紧随其后、本次被选中（或被纳入切分）的下一条 AI 消息 `nextA` 中被剥离的评价段 `evalMarkdown`（当 `nextA` 的 `evalEndLine != null` 且前序用户消息确实合入了 `A` 时）。
+     - 用户回答块：`mergedUsers` 每条规范化换行后转为 Markdown 引用块，首行带 `> **我的回答**：`（多行回答每行均以 `> ` 开头）。
+     - 若同时存在用户回答与 `evalMarkdown`，背面为 `${userQuote}\n\n${evalMarkdown}`；若仅有用户回答，背面为 `${userQuote}`；若均无，背面为 `''`。
+     - 背面非空时卡片 `card_type = 'qa'`；背面为空时 `card_type = 'note'`。
+  3. **AI 评价段与剩余正文的无损双段渲染**：
+     - 若 `nextA` 存在有效 `evalEndLine` 且该评价段确实被归入前一张卡 `A` 的背面：把 `nextA.text` 按行切成 `evalText`（`0..evalEndLine`）与 `mainText`（`evalEndLine + 1..end`），在**同一个共享 `imagePool`（截图队列）**下先调用 `renderAnswerMarkdownWithImages` 渲染 `evalText`，再渲染 `mainText`，合并两段的 `media`、`fallback` 与 `report` 统计。
+     - 若前一张目标卡 `A` 既不在本次选中集合中、在目标卡片集里也找不到存活卡片，则不执行合并：`mergedUsers` 若被选中则退化为独立 `note` 卡，`nextA` 不剥离评价段，整条保留为正面。
+  4. **增量同步与老卡升级保护**：
+     - `CardMeta` 扩展为 `{ cardId: string; frontHash: string; backHash?: string; mergedUserIds?: string[] }`（向后兼容旧的 `{ cardId, frontHash }`）。
+     - 场景一（老卡在本次选中集合中）：检查正面未手动编辑（`storedFrontHash === null || frontHash(row.front) === storedFrontHash`）且背面未手动编辑（`storedBackHash === undefined ? row.back === '' : frontHash(row.back) === storedBackHash`）。满足保护条件且 `front` / `back` / `card_type` 任一有变化时，原地更新 `front`、`back`、`card_type`（从 `note` 升级为 `qa`）并记一条 `edit_logs('update')`，计入 `updated`；若任一面被用户改过则跳过保护不覆盖，计入 `skipped`。
+     - 场景二（老卡 `A` 不在本次 `selectedSet` 中，但本次新选中的用户回答 `U` 指向已存活的老卡 `A`）：同样检查 `A` 的背面是否未被手动编辑；若未改过且新 `back` 不同，原地更新 `A` 的 `back` 与 `card_type = 'qa'`，把 `U.id` 写入 `existing[A.id].mergedUserIds`，计入 `updated`；若 `A` 背面被手动改过则跳过保护，计入 `skipped`。
+  5. **`GET /api/import/chatgpt/status`**：
+     - 收集 `savedMessageIds` 时，对每张存活的卡片映射，除加入主 `messageId` 外，同时把 `entry.mergedUserIds` 里的所有用户消息 id 去重加入 `savedMessageIds`，确保侧边栏对已合入背面的用户消息也正确显示「已保存」。
+
+### 9.4 前端设置页（`web/src/pages/SettingsPage.tsx`、`web/src/api.ts`）
+
+- `api.settings` 新增 `testLlm: (body?: { llmBaseUrl?: string; llmModel?: string; llmApiKey?: string }) => Promise<{ ok: boolean; latencyMs?: number; model?: string; error?: string }>`。
+- 系统设置页新增「本地模型（智能切分）」分组：
+  - 启用本地模型智能切分开关（`llmEnabled`）
+  - 接口地址输入（`llmBaseUrl`，placeholder 如 `http://127.0.0.1:12345/v1`，失焦或回车保存）
+  - 模型名称输入（`llmModel`，失焦或回车保存）
+  - API Key 输入（`llmApiKey`，密码框，可留空，失焦或回车保存）
+  - 「测试连接」按钮：调用 `POST /api/settings/llm/test`，展示耗时成功提示或具体失败原因。
+
+### 9.5 Chrome 扩展侧边栏（`extension/`）
+
+- `extension/lib.js` 新增与服务端一致的规则预览纯函数 `planMessagesByRules(messages)`、覆盖合并函数 `resolveMessagePlan(messages, basePlan, overrides)` 与合卡统计 `computeQaMergeSummary(messages, selectedIds, savedIds, resolvedPlan, qaMerge)`。
+- 侧边栏新增「问答合卡」开关（默认开启，持久化到 `chrome.storage.local` 的 `bnkiQaMerge`）与分析状态徽章（`规则切分` / `AI 校对中…` / `✦ AI 已校对`）。
+- 打开或刷新会话时：
+  1. 先用 `planMessagesByRules` 立即渲染每条消息的归属标签；开启「问答合卡」时，「只选新增」与「全选」默认跳过 `action === 'skip'` 的流程短语（用户仍可手动勾选）。
+  2. 若「问答合卡」开启且本地 `bnki` 在线，后台异步调用 `POST /api/import/chatgpt/analyze`；返回后仅更新**未被用户手动覆盖**的条目，并更新状态徽章（失败时静默保持 `规则切分`）。
+- 单条微调交互（点击标签 `stopPropagation`，不误触整行勾选）：
+  - 用户消息标签：`↳ 合入 #N 背面` / `独立成卡` / `流程词·跳过`，点击循环切换覆盖动作（切到 `skip` 自动取消勾选，从 `skip` 切出自动勾选）。
+  - 带评价剥离的 AI 消息：显示浅色行 `✂ 开头评价归入 #N 背面：“…”`，点击可开关本条的评价剥离（切换 `evalEndLine` 为原值或 `null`）。
+- 保存时：
+  - 请求 `POST /api/import/chatgpt` 携带 `qaMerge: state.qaMerge`，开启时附带最终的 `plan` 数组。
+  - 图示采集 `aiIds` 仍取本次选中的所有 `assistant` 消息（无需采集 `user` 消息）。
+
+
 

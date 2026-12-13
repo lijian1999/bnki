@@ -53,6 +53,10 @@ export const DEFAULT_SETTINGS: Settings = {
   ttsScope: 'visible',
   ttsLangFilter: 'all',
   ttsMode: 'once',
+  llmEnabled: false,
+  llmBaseUrl: '',
+  llmModel: '',
+  llmApiKey: '',
   dataDir: '',
 };
 
