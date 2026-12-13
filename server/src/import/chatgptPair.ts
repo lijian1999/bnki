@@ -196,7 +196,7 @@ export function sanitizeEvalEndLine(text: string, candidate: number | null | und
   return candidate;
 }
 
-/** 把正文按行摘要后发给 LLM，严格保留 0-based 行号。 */
+/** 把正文按行摘要后发给 LLM：折叠多行 DIL 图示块并省略超长正文中部，严格保留原文 0-based 行号。 */
 function buildLlmPrompt(messages: ChatgptMessage[]): string {
   const parts: string[] = [
     '以下是 ChatGPT 学习模式对话的全部主线消息（时间正序）。',
@@ -206,10 +206,71 @@ function buildLlmPrompt(messages: ChatgptMessage[]): string {
   messages.forEach((msg, idx) => {
     parts.push(`[${idx}] role=${msg.role} messageId=${msg.id}`);
     const lines = msg.text.split(/\r?\n/);
-    lines.forEach((line, li) => {
-      const clipped = line.length > 200 ? `${line.slice(0, 200)}…` : line;
-      parts.push(`L${li}: ${clipped}`);
-    });
+    if (msg.role === 'user') {
+      const head = lines.slice(0, 6);
+      head.forEach((line, li) => {
+        const clipped = line.length > 160 ? `${line.slice(0, 160)}…` : line;
+        parts.push(`L${li}: ${clipped}`);
+      });
+      if (lines.length > 6) {
+        parts.push(`...(共 ${lines.length} 行 / ${msg.text.trim().length} 字)...`);
+        const lastIdx = lines.length - 1;
+        parts.push(`L${lastIdx}: ${lines[lastIdx].slice(0, 160)}`);
+      }
+      parts.push('');
+      return;
+    }
+
+    // assistant：先折叠多行 DIL 块，再保留开头 26 条与末尾 6 条非空摘要行（评价总在开头，提问总在末尾）。
+    const entries: string[] = [];
+    const stack: string[] = [];
+    let fence: FenceMark | null = null;
+    let dilStart = -1;
+    let dilRootTag = '';
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
+      const mark = fenceMarkOf(line);
+      if (fence) {
+        if (mark && mark.char === fence.char && mark.len >= fence.len && line.trim().slice(mark.len) === '') {
+          fence = null;
+        }
+        const clipped = line.length > 120 ? `${line.slice(0, 120)}…` : line;
+        entries.push(`L${li}: ${clipped}`);
+        continue;
+      }
+      if (stack.length === 0 && mark) {
+        fence = mark;
+        entries.push(`L${li}: ${line.slice(0, 120)}`);
+        continue;
+      }
+      const prevDepth = stack.length;
+      updateDilStack(line, stack);
+      if (prevDepth === 0 && stack.length > 0) {
+        dilStart = li;
+        dilRootTag = stack[0];
+        continue;
+      }
+      if (prevDepth > 0 && stack.length === 0) {
+        entries.push(`L${dilStart}-L${li}: <${dilRootTag}> [图示块已省略]`);
+        dilStart = -1;
+        dilRootTag = '';
+        continue;
+      }
+      if (stack.length > 0) continue;
+      const clipped = line.length > 160 ? `${line.slice(0, 160)}…` : line;
+      entries.push(`L${li}: ${clipped}`);
+    }
+    if (dilStart >= 0) {
+      entries.push(`L${dilStart}-L${lines.length - 1}: <${dilRootTag}> [图示块已省略]`);
+    }
+
+    if (entries.length <= 34) {
+      parts.push(...entries);
+    } else {
+      parts.push(...entries.slice(0, 26));
+      parts.push(`...(中间省略 ${entries.length - 32} 行)...`);
+      parts.push(...entries.slice(-6));
+    }
     parts.push('');
   });
   return parts.join('\n');
@@ -372,6 +433,7 @@ export async function analyzeConversationWithLlm(
         ],
         max_tokens: 4096,
         temperature: 0,
+        reasoning_effort: 'off',
         stream: false,
       }),
       signal: controller.signal,

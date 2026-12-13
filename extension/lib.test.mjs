@@ -10,6 +10,11 @@ import {
   computeSelectionSummary,
   extractJumpMessageId,
   stripJumpMessageParam,
+  isCommandMessage,
+  findRuleEvalEndLine,
+  planMessagesByRules,
+  resolveMessagePlan,
+  computeQaMergeSummary,
 } from './lib.js';
 
 function makeMessage(id, role, text, createTime, metadata = {}, contentType = 'text') {
@@ -292,4 +297,249 @@ test('extractJumpMessageId / stripJumpMessageParam：非法 URL 不抛异常', (
   assert.equal(extractJumpMessageId(bad), null);
   assert.doesNotThrow(() => stripJumpMessageParam(bad));
   assert.equal(stripJumpMessageParam(bad), bad);
+});
+
+test('isCommandMessage：空白、流程词与末尾标点识别为指令', () => {
+  for (const text of ['', '   ', '开始', '继续吧', '好的。', 'OK!', ' 收到～ ', 'yes', '下一题！']) {
+    assert.equal(isCommandMessage(text), true, `${JSON.stringify(text)} 应识别为流程词`);
+  }
+  for (const text of ['继续讲一下闭包', '好问题', '嗯，但是再解释一下', '可以帮我写代码吗']) {
+    assert.equal(isCommandMessage(text), false, `${JSON.stringify(text)} 不应识别为流程词`);
+  }
+});
+
+test('findRuleEvalEndLine：返回标题行前一行，忽略围栏代码块与 DIL 块内标题', () => {
+  assert.equal(findRuleEvalEndLine('评价。\n\n## 新知识点\n内容'), 1);
+  assert.equal(findRuleEvalEndLine('只有正文\n第二行'), null);
+  assert.equal(findRuleEvalEndLine('## 第一行就是标题\n内容'), null, '标题在第一行时没有评价段');
+  assert.equal(findRuleEvalEndLine('\n## 标题\n正文'), null, '标题前没有有效评价段');
+  assert.equal(
+    findRuleEvalEndLine('评价\n```js\n# 代码里的标题\n```\n## 真正标题\n正文'),
+    3,
+    '围栏代码块里的 # 不算标题',
+  );
+  assert.equal(
+    findRuleEvalEndLine('<box>\n# 组件里的标题\n</box>\n\n## 真正标题\n正文'),
+    3,
+    '闭合的 DIL 块内部标题不算，块结束后的标题才算',
+  );
+  assert.equal(findRuleEvalEndLine('<box>\n内容\n## 未闭合块内标题'), null, '未闭合 DIL 块内标题不算');
+});
+
+function qaMessages() {
+  return [
+    { id: 'u1', role: 'user', text: '请解释闭包' },
+    { id: 'a2', role: 'assistant', text: '闭包是函数和其词法环境的组合。\n\n思考题：请说说闭包的用途？' },
+    { id: 'u3', role: 'user', text: '好' },
+    { id: 'a4', role: 'assistant', text: '下一题：变量提升是什么？' },
+    { id: 'u5', role: 'user', text: '我的理解是变量声明会被提升。' },
+    { id: 'a6', role: 'assistant', text: '回答正确。\n\n## 变量提升\n`var` 声明会提升。' },
+    { id: 'u7', role: 'user', text: '继续' },
+    { id: 'a8', role: 'assistant', text: '最后总结。' },
+  ];
+}
+
+test('planMessagesByRules：首条成卡、流程词跳过、回答合入上一张卡并剥离评价段', () => {
+  assert.deepEqual(planMessagesByRules(qaMessages()), [
+    { messageId: 'u1', role: 'user', action: 'card', reason: 'opening' },
+    { messageId: 'a2', role: 'assistant', action: 'card', reason: 'assistant', evalEndLine: null },
+    { messageId: 'u3', role: 'user', action: 'skip', reason: 'command' },
+    { messageId: 'a4', role: 'assistant', action: 'card', reason: 'assistant', evalEndLine: null },
+    {
+      messageId: 'u5',
+      role: 'user',
+      action: 'merge_to_prev',
+      reason: 'answer',
+      targetAssistantId: 'a4',
+    },
+    {
+      messageId: 'a6',
+      role: 'assistant',
+      action: 'card',
+      reason: 'assistant',
+      evalEndLine: 1,
+      evalSnippet: '回答正确。',
+    },
+    { messageId: 'u7', role: 'user', action: 'skip', reason: 'command' },
+    { messageId: 'a8', role: 'assistant', action: 'card', reason: 'assistant', evalEndLine: null },
+  ]);
+});
+
+test('planMessagesByRules：长回答带问号、前序无 AI、提问信号超出末尾 500 字', () => {
+  const longQuestion = `${'a'.repeat(119)}？`;
+  const messages = [
+    { id: 'u1', role: 'user', text: '开场' },
+    { id: 'a2', role: 'assistant', text: '请回答下面的问题？' },
+    { id: 'u3', role: 'user', text: longQuestion },
+    { id: 'a4', role: 'assistant', text: '收到。' },
+    { id: 'u5', role: 'user', text: '补充一个问题' },
+  ];
+  const plan = planMessagesByRules(messages);
+  assert.equal(plan[2].action, 'card');
+  assert.equal(plan[2].reason, 'question');
+  assert.equal(plan[4].action, 'card', '前序 AI 未带提问信号时用户消息独立成卡');
+
+  const farMarker = [
+    { id: 'x1', role: 'user', text: '开场' },
+    { id: 'x2', role: 'assistant', text: `思考题\n${'x'.repeat(600)}结束` },
+    { id: 'x3', role: 'user', text: '我的答案' },
+  ];
+  assert.equal(planMessagesByRules(farMarker)[2].action, 'card', '提问信号只检查末尾 500 字');
+
+  const noPrevAi = [
+    { id: 'y1', role: 'user', text: '第一条' },
+    { id: 'y2', role: 'user', text: '第二条' },
+  ];
+  assert.equal(planMessagesByRules(noPrevAi)[1].action, 'card');
+  assert.equal(planMessagesByRules(noPrevAi)[1].reason, 'question');
+});
+
+test('resolveMessagePlan：无覆盖时与规则计划一致且不修改入参', () => {
+  const messages = qaMessages();
+  const base = planMessagesByRules(messages);
+  const snapshot = JSON.parse(JSON.stringify(base));
+  const resolved = resolveMessagePlan(messages, base, new Map());
+  assert.deepEqual(resolved, base);
+  assert.deepEqual(base, snapshot, 'basePlan 不应被修改');
+  assert.equal(messages[0].text, '请解释闭包', 'messages 不应被修改');
+});
+
+test('resolveMessagePlan：用户改为独立成卡或跳过时，下一条 AI 取消评价剥离', () => {
+  const messages = qaMessages();
+  const base = planMessagesByRules(messages);
+  for (const action of ['card', 'skip']) {
+    const resolved = resolveMessagePlan(messages, base, new Map([['u5', { action }]]));
+    const u5 = resolved.find((item) => item.messageId === 'u5');
+    const a6 = resolved.find((item) => item.messageId === 'a6');
+    assert.equal(u5.action, action);
+    assert.equal(u5.reason, action === 'skip' ? 'command' : 'question');
+    assert.equal(a6.evalEndLine, null);
+    assert.equal(a6.evalSnippet, undefined);
+  }
+  assert.equal(base.find((item) => item.messageId === 'a6').evalEndLine, 1, '基准计划保持不变');
+});
+
+test('resolveMessagePlan：用户改为合入时绑定最近前序 AI 并补算评价段', () => {
+  const messages = [
+    { id: 'u1', role: 'user', text: '开场' },
+    { id: 'a2', role: 'assistant', text: '请回答这个问题？' },
+    { id: 'u3', role: 'user', text: '继续' },
+    { id: 'a4', role: 'assistant', text: '评价不错。\n\n## 新知识\n内容' },
+  ];
+  const base = planMessagesByRules(messages);
+  assert.equal(base[2].action, 'skip');
+  assert.equal(base[3].evalEndLine, null);
+
+  const resolved = resolveMessagePlan(messages, base, { u3: { action: 'merge_to_prev' } });
+  assert.deepEqual(resolved[2], {
+    messageId: 'u3',
+    role: 'user',
+    action: 'merge_to_prev',
+    reason: 'answer',
+    targetAssistantId: 'a2',
+  });
+  assert.equal(resolved[3].evalEndLine, 1);
+  assert.equal(resolved[3].evalSnippet, '评价不错。');
+});
+
+test('resolveMessagePlan：前面没有 AI 时合入退回独立成卡', () => {
+  const messages = [
+    { id: 'u1', role: 'user', text: '第一条' },
+    { id: 'u2', role: 'user', text: '第二条' },
+  ];
+  const base = planMessagesByRules(messages);
+  const resolved = resolveMessagePlan(messages, base, { u2: { action: 'merge_to_prev' } });
+  assert.equal(resolved[1].action, 'card');
+  assert.equal(resolved[1].targetAssistantId, undefined);
+});
+
+test('resolveMessagePlan：手动禁用评价剥离后置空，恢复后可重新补算', () => {
+  const messages = qaMessages();
+  const base = planMessagesByRules(messages);
+  const disabled = resolveMessagePlan(messages, base, { a6: { disableEvalSplit: true } });
+  const a6 = disabled.find((item) => item.messageId === 'a6');
+  assert.equal(a6.evalEndLine, null);
+  assert.equal(a6.evalSnippet, '');
+
+  const restored = resolveMessagePlan(messages, base, { a6: { disableEvalSplit: false } });
+  const restoredA6 = restored.find((item) => item.messageId === 'a6');
+  assert.equal(restoredA6.evalEndLine, 1);
+  assert.equal(restoredA6.evalSnippet, '回答正确。');
+});
+
+test('resolveMessagePlan：无手动覆盖时保留基准计划显式为 null 的评价段', () => {
+  const messages = qaMessages();
+  const base = planMessagesByRules(messages).map((item) =>
+    item.messageId === 'a6' ? { ...item, evalEndLine: null, evalSnippet: undefined } : item,
+  );
+  const resolved = resolveMessagePlan(messages, base, new Map());
+  const a6 = resolved.find((item) => item.messageId === 'a6');
+  assert.equal(a6.evalEndLine, null, 'LLM 判定不拆分时不应被规则强行补算');
+  assert.equal(a6.evalSnippet, undefined);
+});
+
+test('resolveMessagePlan：仍有其它合入前序 AI 的回答时不取消评价剥离', () => {
+  const messages = [
+    { id: 'u0', role: 'user', text: '开场' },
+    { id: 'a1', role: 'assistant', text: '请回答这个问题？' },
+    { id: 'u2', role: 'user', text: '第一个回答' },
+    { id: 'u3', role: 'user', text: '继续' },
+    { id: 'a4', role: 'assistant', text: '评价不错。\n\n## 新知识\n内容' },
+  ];
+  const base = planMessagesByRules(messages);
+  const resolved = resolveMessagePlan(messages, base, {
+    u2: { action: 'card' },
+    u3: { action: 'merge_to_prev' },
+  });
+  assert.equal(resolved[2].action, 'card');
+  assert.equal(resolved[3].action, 'merge_to_prev');
+  assert.equal(resolved[3].targetAssistantId, 'a1');
+  assert.equal(resolved[4].evalEndLine, 1, 'u3 仍指向前序 AI，评价段保留');
+});
+
+test('computeQaMergeSummary：未保存可选数、合并回答数与预计卡片数', () => {
+  const messages = [
+    { id: 'u1', role: 'user' },
+    { id: 'a2', role: 'assistant' },
+    { id: 'u3', role: 'user' },
+    { id: 'a4', role: 'assistant' },
+    { id: 'u5', role: 'user' },
+  ];
+  const plan = [
+    { messageId: 'u1', role: 'user', action: 'card', reason: 'opening' },
+    { messageId: 'a2', role: 'assistant', action: 'card', reason: 'assistant', evalEndLine: null },
+    { messageId: 'u3', role: 'user', action: 'merge_to_prev', reason: 'answer', targetAssistantId: 'a2' },
+    { messageId: 'a4', role: 'assistant', action: 'card', reason: 'assistant', evalEndLine: null },
+    { messageId: 'u5', role: 'user', action: 'skip', reason: 'command' },
+  ];
+  const savedIds = new Set(['a2']);
+  const selectedIds = new Set(['u1', 'u3', 'a4', 'u5']);
+
+  assert.deepEqual(computeQaMergeSummary(messages, selectedIds, savedIds, plan, true), {
+    total: 5,
+    selectedCount: 4,
+    aiCount: 1,
+    userCount: 3,
+    newCount: 4,
+    existingCount: 0,
+    unsavedTotal: 4,
+    unsavedSelectableTotal: 3,
+    mergedUserSelectedCount: 1,
+    estimatedCards: 3,
+  });
+
+  const closed = computeQaMergeSummary(messages, selectedIds, savedIds, plan, false);
+  assert.equal(closed.unsavedSelectableTotal, 4);
+  assert.equal(closed.mergedUserSelectedCount, 0);
+  assert.equal(closed.estimatedCards, 4);
+
+  const withTargetSelected = computeQaMergeSummary(
+    messages,
+    new Set(['u1', 'a2', 'u3', 'a4']),
+    savedIds,
+    plan,
+    true,
+  );
+  assert.equal(withTargetSelected.mergedUserSelectedCount, 1);
+  assert.equal(withTargetSelected.estimatedCards, 3, '合入目标 AI 已选中时不重复计数');
 });

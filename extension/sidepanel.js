@@ -6,7 +6,9 @@ import {
   buildSectionList,
   filterMessages,
   selectRangeBetween,
-  computeSelectionSummary,
+  computeQaMergeSummary,
+  planMessagesByRules,
+  resolveMessagePlan,
   stripJumpMessageParam,
 } from './lib.js';
 
@@ -14,6 +16,7 @@ const BNKI_BASE = 'http://localhost:18420';
 const THEME_KEY = 'bnkiTheme';
 const LAST_DECK_KEY = 'bnkiLastDeckId';
 const DECK_KEY_PREFIX = 'bnkiDeck:';
+const QA_MERGE_KEY = 'bnkiQaMerge';
 const CHATGPT_URL_RE = /^https:\/\/(chatgpt\.com|chat\.openai\.com)\//;
 
 const state = {
@@ -43,6 +46,13 @@ const state = {
   creatingSection: false,
   openMenu: null,
   saving: false,
+  qaMerge: true,
+  basePlan: [],
+  planSource: 'rule',
+  planWarning: '',
+  planOverrides: new Map(),
+  analyzeSeq: 0,
+  selectionDirty: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -124,6 +134,88 @@ async function checkOnline() {
   }
 }
 
+// ---------- 问答合卡计划 ----------
+
+/** 基准计划叠加用户手动覆盖后的最终计划。 */
+function resolvedPlan() {
+  return resolveMessagePlan(state.messages, state.basePlan, state.planOverrides);
+}
+
+function planById(plan) {
+  const map = new Map();
+  for (const item of Array.isArray(plan) ? plan : []) {
+    if (item && item.messageId) map.set(item.messageId, item);
+  }
+  return map;
+}
+
+function initSessionPlan() {
+  state.basePlan = planMessagesByRules(state.messages);
+  state.planSource = 'rule';
+  state.planWarning = '';
+  state.planOverrides.clear();
+}
+
+function renderAnalyzePill() {
+  const pill = $('analyzePill');
+  if (!pill) return;
+  const source = state.qaMerge ? state.planSource : 'rule';
+  pill.classList.remove('loading', 'llm', 'rule');
+  pill.classList.add(source === 'llm' ? 'llm' : source === 'loading' ? 'loading' : 'rule');
+  if (source === 'llm') {
+    pill.textContent = '✦ AI 已校对';
+    pill.title = state.planWarning || '本地模型已校对切分方案';
+  } else if (source === 'loading') {
+    pill.textContent = 'AI 校对中…';
+    pill.title = '正在请求本地模型校对切分方案…';
+  } else {
+    pill.textContent = '规则切分';
+    pill.title = state.planWarning || '按规则自动切分，可点击消息标签微调';
+  }
+}
+
+/** 只取消「尚未被手动改动」且新判为流程词的消息勾选。 */
+function syncSelectionWithAnalyze() {
+  if (!state.qaMerge) return;
+  const plan = planById(state.basePlan);
+  for (const message of state.messages) {
+    if (state.planOverrides.has(message.id)) continue;
+    const item = plan.get(message.id);
+    if (item && item.action === 'skip' && !state.savedIds.has(message.id)) {
+      state.selectedIds.delete(message.id);
+    }
+  }
+}
+
+/** 后台异步请求本地模型校对；旧会话的返回通过 analyzeSeq 丢弃。 */
+async function runAnalyzeInBackground() {
+  if (!state.qaMerge || !state.online || !state.conversation || state.messages.length === 0) return;
+  const seq = ++state.analyzeSeq;
+  state.planSource = 'loading';
+  state.planWarning = '';
+  renderAnalyzePill();
+  try {
+    const res = await api('/api/import/chatgpt/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ conversation: state.conversation }),
+    });
+    if (seq !== state.analyzeSeq) return;
+    if (!res || !Array.isArray(res.items)) throw new Error('分析结果格式不正确');
+    state.basePlan = res.items;
+    state.planSource = res.source === 'llm' ? 'llm' : 'rule';
+    state.planWarning = res.warning || '';
+    if (!state.selectionDirty) syncSelectionWithAnalyze();
+    renderMsgList();
+    renderFooter();
+    renderAnalyzePill();
+  } catch (error) {
+    if (seq !== state.analyzeSeq) return;
+    state.planSource = 'rule';
+    state.planWarning = '';
+    renderAnalyzePill();
+  }
+}
+
 // ---------- 主题 ----------
 
 function setTheme(dark) {
@@ -172,13 +264,17 @@ async function pickDeck() {
 }
 
 function applyDefaultSelection() {
-  if (state.savedIds.size === 0) {
-    state.selectedIds = new Set(state.messages.map((m) => m.id));
-  } else {
-    state.selectedIds = new Set(state.messages.filter((m) => !state.savedIds.has(m.id)).map((m) => m.id));
-  }
+  const plan = planById(state.basePlan);
+  const selected = state.messages.filter((message) => {
+    if (state.savedIds.size > 0 && state.savedIds.has(message.id)) return false;
+    if (!state.qaMerge) return true;
+    const item = plan.get(message.id);
+    return !item || item.action !== 'skip';
+  });
+  state.selectedIds = new Set(selected.map((message) => message.id));
   state.rangeAnchorId = null;
   state.rangeMode = false;
+  state.selectionDirty = false;
 }
 
 /** 拉取目录列表与同步状态，并按增量场景给出默认勾选。 */
@@ -210,6 +306,12 @@ async function loadDeckContext() {
 }
 
 async function refreshSession() {
+  state.analyzeSeq += 1;
+  state.basePlan = [];
+  state.planSource = 'rule';
+  state.planWarning = '';
+  state.planOverrides.clear();
+  state.selectionDirty = false;
   await checkOnline();
   if (!state.online) {
     renderViews();
@@ -241,6 +343,7 @@ async function refreshSession() {
     state.conversationTitle = (response.title || '').trim() || null;
     state.title = response.title || 'ChatGPT 会话';
     state.messages = extractConversationMessages(response.conversation);
+    initSessionPlan();
   } catch (error) {
     state.guideError = '扩展脚本尚未注入当前页面，请刷新 ChatGPT 页面后再试';
     renderViews();
@@ -250,6 +353,7 @@ async function refreshSession() {
   await pickDeck();
   await loadDeckContext();
   renderViews();
+  runAnalyzeInBackground();
 }
 
 // ---------- 视图切换 ----------
@@ -279,6 +383,7 @@ function renderViews() {
 function renderAll() {
   renderDeckTrigger();
   renderSyncHint();
+  renderAnalyzePill();
   renderMsgList();
   renderFooter();
 }
@@ -471,16 +576,32 @@ function visibleMessages() {
 }
 
 function renderQuickChips() {
-  const summary = computeSelectionSummary(state.messages, state.selectedIds, state.savedIds);
+  const plan = resolvedPlan();
+  const planMap = planById(plan);
+  const summary = computeQaMergeSummary(state.messages, state.selectedIds, state.savedIds, plan, state.qaMerge);
   const unsavedBtn = $('btnSelectUnsaved');
   unsavedBtn.style.display = state.savedIds.size > 0 ? 'inline-flex' : 'none';
-  unsavedBtn.textContent = `只选新增 (${summary.unsavedTotal})`;
+  unsavedBtn.textContent = `只选新增 (${summary.unsavedSelectableTotal})`;
+  const selectable = state.messages.filter((message) => {
+    if (state.savedIds.has(message.id)) return false;
+    if (!state.qaMerge) return true;
+    const item = planMap.get(message.id);
+    return !item || item.action !== 'skip';
+  });
   const onlyUnsavedSelected =
-    summary.unsavedTotal > 0 && summary.selectedCount === summary.unsavedTotal && summary.existingCount === 0;
+    selectable.length > 0 &&
+    selectable.every((message) => state.selectedIds.has(message.id)) &&
+    summary.existingCount === 0;
   unsavedBtn.classList.toggle('active', onlyUnsavedSelected);
 
   const visible = visibleMessages();
-  const allSelected = visible.length > 0 && visible.every((m) => state.selectedIds.has(m.id));
+  const candidates = state.qaMerge
+    ? visible.filter((message) => {
+        const item = planMap.get(message.id);
+        return !item || item.action !== 'skip';
+      })
+    : visible;
+  const allSelected = candidates.length > 0 && candidates.every((m) => state.selectedIds.has(m.id));
   $('btnSelectAll').textContent = allSelected ? '取消全选' : '全选';
   $('btnSelectAll').classList.toggle('active', allSelected);
   $('btnRangeMode').classList.toggle('range-on', state.rangeMode);
@@ -488,9 +609,49 @@ function renderQuickChips() {
   $('hideSavedWrap').style.display = state.savedIds.size > 0 ? 'inline-flex' : 'none';
 }
 
+/** 用户消息的合卡归属胶囊；点击可循环切换。 */
+function planPillHtml(message, planItem) {
+  if (!state.qaMerge || !message || message.role !== 'user' || !planItem) return '';
+  let label;
+  if (planItem.action === 'merge_to_prev') {
+    const target = state.messages.find((item) => item.id === planItem.targetAssistantId);
+    label = `↳ 合入 #${target ? target.index : '?'} 背面`;
+  } else if (planItem.action === 'skip') {
+    label = '流程词·跳过';
+  } else {
+    label = planItem.reason === 'opening' ? '开场·独立成卡' : '独立成卡';
+  }
+  const pillClass = planItem.action === 'merge_to_prev' ? 'merge' : planItem.action;
+  return `<button class="plan-pill ${pillClass}" data-plan-id="${escapeHtml(message.id)}" title="点击切换：合入 / 独立成卡 / 跳过">${escapeHtml(label)}</button>`;
+}
+
+/** AI 消息底部评价剥离提示；点击可开关本条拆分。 */
+function evalHintHtml(message, planItem, planMap) {
+  if (!state.qaMerge || !message || message.role !== 'assistant') return '';
+  const index = state.messages.indexOf(message);
+  if (index <= 0) return '';
+  const prevUser = state.messages[index - 1];
+  if (!prevUser || prevUser.role !== 'user') return '';
+  const prevPlan = planMap.get(prevUser.id);
+  if (!prevPlan || prevPlan.action !== 'merge_to_prev') return '';
+  const override = state.planOverrides.get(message.id);
+  const disabled = !!(override && override.disableEvalSplit === true);
+  const enabled = !!planItem && planItem.evalEndLine != null;
+  if (!enabled && !disabled) return '';
+  if (disabled || !enabled) {
+    return `<button class="eval-hint off" data-eval-id="${escapeHtml(message.id)}" title="点击恢复本条评价剥离">✂ 评价保留在正面（点击恢复剥离）</button>`;
+  }
+  const target = state.messages.find((item) => item.id === prevPlan.targetAssistantId);
+  const snippet = planItem.evalSnippet || '';
+  const label = `✂ 开头评价归入 #${target ? target.index : '?'} 背面${snippet ? `：“${snippet}”` : ''}`;
+  return `<button class="eval-hint" data-eval-id="${escapeHtml(message.id)}" title="点击关闭本条评价剥离">${escapeHtml(label)}</button>`;
+}
+
 function renderMsgList() {
   renderQuickChips();
   const list = visibleMessages();
+  const plan = resolvedPlan();
+  const planMap = planById(plan);
   const container = $('msgList');
   if (list.length === 0) {
     container.innerHTML = '<div class="empty-state">没有符合条件的消息</div>';
@@ -513,6 +674,7 @@ function renderMsgList() {
     const tags = message.hasWidget || message.hasCode
       ? `<div class="msg-tags">${message.hasWidget ? '<span class="mini-tag widget">🧩 图示组件</span>' : ''}${message.hasCode ? '<span class="mini-tag">&lt;/&gt; 代码块</span>' : ''}</div>`
       : '';
+    const planItem = planMap.get(message.id);
     html += `
       <div class="msg-item ${isChecked ? 'checked' : ''} ${isSaved ? 'saved' : ''} ${state.rangeAnchorId === message.id ? 'range-anchor' : ''}" data-msg-id="${escapeHtml(message.id)}">
         <input type="checkbox" class="msg-cb" ${isChecked ? 'checked' : ''} />
@@ -521,10 +683,12 @@ function renderMsgList() {
             <span class="msg-idx">${message.index}</span>
             <span class="role-badge ${message.role}">${message.role === 'user' ? '用户' : 'ChatGPT'}</span>
             <span class="msg-time">${escapeHtml(message.timeLabel)}</span>
+            ${planPillHtml(message, planItem)}
             ${statusPill}
           </div>
           <div class="msg-snippet">${escapeHtml(message.snippet || message.text)}</div>
           ${tags}
+          ${evalHintHtml(message, planItem, planMap)}
         </div>
       </div>`;
   }
@@ -534,6 +698,54 @@ function renderMsgList() {
 function toggleSelected(id) {
   if (state.selectedIds.has(id)) state.selectedIds.delete(id);
   else state.selectedIds.add(id);
+  state.selectionDirty = true;
+}
+
+function hasPreviousAssistant(messageId) {
+  const index = state.messages.findIndex((message) => message.id === messageId);
+  if (index < 0) return false;
+  for (let i = index - 1; i >= 0; i--) {
+    if (state.messages[i] && state.messages[i].role === 'assistant') return true;
+  }
+  return false;
+}
+
+/** 点击用户归属胶囊：合入 → 独立成卡 → 跳过 → 合入（无前序 AI 时在成卡/跳过间切换）。 */
+function cyclePlanAction(messageId) {
+  if (state.saving) return;
+  const message = state.messages.find((item) => item.id === messageId);
+  if (!message || message.role !== 'user') return;
+  const planItem = resolvedPlan().find((item) => item.messageId === messageId);
+  const current = planItem ? planItem.action : 'card';
+  let next;
+  if (current === 'merge_to_prev') next = 'card';
+  else if (current === 'card') next = 'skip';
+  else next = hasPreviousAssistant(messageId) ? 'merge_to_prev' : 'card';
+  const previous = state.planOverrides.get(messageId);
+  state.planOverrides.set(messageId, { ...(previous || {}), action: next });
+  if (next === 'skip') {
+    if (state.selectedIds.has(messageId)) {
+      state.selectedIds.delete(messageId);
+      state.selectionDirty = true;
+    }
+  } else if (current === 'skip' && !state.selectedIds.has(messageId)) {
+    state.selectedIds.add(messageId);
+    state.selectionDirty = true;
+  }
+  renderMsgList();
+  renderFooter();
+}
+
+/** 点击 AI 评价提示：切换本条评价剥离。 */
+function toggleEvalSplit(messageId) {
+  if (state.saving) return;
+  const message = state.messages.find((item) => item.id === messageId);
+  if (!message || message.role !== 'assistant') return;
+  const previous = state.planOverrides.get(messageId);
+  const disabled = !!(previous && previous.disableEvalSplit === true);
+  state.planOverrides.set(messageId, { ...(previous || {}), disableEvalSplit: !disabled });
+  renderMsgList();
+  renderFooter();
 }
 
 function updateRangeBannerText(id) {
@@ -564,6 +776,7 @@ function handleItemClick(id, event, fromCheckbox) {
       state.rangeAnchorId = null;
       state.rangeMode = false;
     }
+    state.selectionDirty = true;
     renderMsgList();
     renderFooter();
     scrollToChatMessage(id);
@@ -572,6 +785,7 @@ function handleItemClick(id, event, fromCheckbox) {
 
   if (isShift && state.lastClickedId) {
     state.selectedIds = selectRangeBetween(state.messages, state.lastClickedId, id, state.selectedIds);
+    state.selectionDirty = true;
     renderMsgList();
     renderFooter();
     scrollToChatMessage(id);
@@ -609,16 +823,35 @@ function clearSearch() {
 }
 
 function selectUnsaved() {
-  state.selectedIds = new Set(state.messages.filter((m) => !state.savedIds.has(m.id)).map((m) => m.id));
+  const plan = planById(resolvedPlan());
+  const targets = state.messages.filter((message) => {
+    if (state.savedIds.has(message.id)) return false;
+    if (!state.qaMerge) return true;
+    const item = plan.get(message.id);
+    return !item || item.action !== 'skip';
+  });
+  state.selectedIds = new Set(targets.map((message) => message.id));
+  state.selectionDirty = true;
   renderMsgList();
   renderFooter();
 }
 
 function toggleSelectAll() {
   const visible = visibleMessages();
-  const allSelected = visible.length > 0 && visible.every((m) => state.selectedIds.has(m.id));
-  if (allSelected) for (const m of visible) state.selectedIds.delete(m.id);
-  else for (const m of visible) state.selectedIds.add(m.id);
+  const plan = planById(resolvedPlan());
+  const candidates = state.qaMerge
+    ? visible.filter((message) => {
+        const item = plan.get(message.id);
+        return !item || item.action !== 'skip';
+      })
+    : visible;
+  const allSelected = candidates.length > 0 && candidates.every((message) => state.selectedIds.has(message.id));
+  if (allSelected) {
+    for (const message of visible) state.selectedIds.delete(message.id);
+  } else {
+    for (const message of candidates) state.selectedIds.add(message.id);
+  }
+  state.selectionDirty = true;
   renderMsgList();
   renderFooter();
 }
@@ -628,6 +861,7 @@ function selectOnlyAI() {
     (m) => m.role === 'assistant' && (state.savedIds.size === 0 || !state.savedIds.has(m.id)),
   );
   state.selectedIds = new Set(targets.map((m) => m.id));
+  state.selectionDirty = true;
   renderMsgList();
   renderFooter();
 }
@@ -643,12 +877,21 @@ function toggleRangeMode() {
 // ---------- 底部统计与保存 ----------
 
 function renderFooter() {
-  const summary = computeSelectionSummary(state.messages, state.selectedIds, state.savedIds);
-  $('selMain').textContent = `已选 ${summary.selectedCount} / ${summary.total}`;
+  const summary = computeQaMergeSummary(
+    state.messages,
+    state.selectedIds,
+    state.savedIds,
+    resolvedPlan(),
+    state.qaMerge,
+  );
+  $('selMain').textContent = state.qaMerge
+    ? `已选 ${summary.selectedCount} 条（含 ${summary.mergedUserSelectedCount} 条回答合并）`
+    : `已选 ${summary.selectedCount} / ${summary.total}`;
   if (summary.selectedCount === 0) {
     $('selSub').textContent = '勾选消息后可保存到所选目录';
   } else {
     const parts = [];
+    if (state.qaMerge) parts.push(`预计 ${summary.estimatedCards} 张卡`);
     if (summary.aiCount) parts.push(`${summary.aiCount} 条 AI`);
     if (summary.userCount) parts.push(`${summary.userCount} 条用户`);
     if (state.savedIds.size > 0) {
@@ -734,7 +977,9 @@ async function runSave() {
       images,
       messageIds: selected.map((m) => m.id),
       sectionId: state.sectionId,
+      qaMerge: state.qaMerge,
     };
+    if (state.qaMerge) payload.plan = resolvedPlan();
     if (state.conversationUrl) payload.url = state.conversationUrl;
     if (state.conversationTitle) payload.title = state.conversationTitle;
     const response = await api('/api/import/chatgpt', {
@@ -819,8 +1064,26 @@ function bindEvents() {
     renderMsgList();
     renderFooter();
   });
+  $('qaMergeCb').addEventListener('change', async () => {
+    state.qaMerge = $('qaMergeCb').checked;
+    renderAll();
+    await storageSet(QA_MERGE_KEY, state.qaMerge);
+    if (state.qaMerge && state.planSource === 'rule') void runAnalyzeInBackground();
+  });
 
   $('msgList').addEventListener('click', (event) => {
+    const planPill = event.target.closest('.plan-pill');
+    if (planPill) {
+      event.stopPropagation();
+      cyclePlanAction(planPill.dataset.planId);
+      return;
+    }
+    const evalHint = event.target.closest('.eval-hint');
+    if (evalHint) {
+      event.stopPropagation();
+      toggleEvalSplit(evalHint.dataset.evalId);
+      return;
+    }
     const item = event.target.closest('.msg-item');
     if (!item) return;
     const fromCheckbox = !!event.target.closest('input.msg-cb');
@@ -857,6 +1120,9 @@ chrome.runtime.onMessage.addListener((message) => {
 
 async function init() {
   await applyTheme();
+  const storedQaMerge = await storageGet(QA_MERGE_KEY);
+  state.qaMerge = storedQaMerge !== false;
+  $('qaMergeCb').checked = state.qaMerge;
   bindEvents();
   await refreshSession();
 }
