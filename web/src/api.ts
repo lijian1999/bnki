@@ -177,6 +177,8 @@ export const api = {
   settings: {
     get: () => request<Settings>('GET', '/api/settings'),
     put: (patch: Partial<Settings>) => request<Settings>('PUT', '/api/settings', patch),
+    testLlm: (body?: { llmBaseUrl?: string; llmModel?: string; llmApiKey?: string }) =>
+      request<{ ok: boolean; latencyMs?: number; model?: string; error?: string }>('POST', '/api/settings/llm/test', body ?? {}),
   },
   media: {
     /** multipart 上传；字段名固定为 file。 */

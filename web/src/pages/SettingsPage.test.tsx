@@ -7,6 +7,7 @@ import SettingsPage from './SettingsPage';
 import Overlays from '../ui/Overlays';
 
 let calls: { url: string; method: string; body?: unknown }[];
+let llmResult: { ok: boolean; latencyMs?: number; model?: string; error?: string } | undefined;
 
 function mockFetch() {
   const settings: Settings = { ...DEFAULT_SETTINGS, dataDir: '/tmp/bnki' };
@@ -17,6 +18,9 @@ function mockFetch() {
       const method = (init?.method ?? 'GET').toUpperCase();
       const body = init?.body ? JSON.parse(init.body) : undefined;
       calls.push({ url, method, body });
+      if (url === '/api/settings/llm/test') {
+        return { ok: true, status: 200, json: async () => llmResult ?? { ok: true, latencyMs: 120, model: 'test-m' } } as Response;
+      }
       if (url.startsWith('/api/settings')) return { ok: true, status: 200, json: async () => settings } as Response;
       if (url.startsWith('/api/backups')) return { ok: true, status: 200, json: async () => [] } as Response;
       if (url === '/api/backup') return { ok: true, status: 200, json: async () => ({ name: '20261022-180000' }) } as Response;
@@ -27,6 +31,7 @@ function mockFetch() {
 
 beforeEach(() => {
   calls = [];
+  llmResult = undefined;
   mockFetch();
 });
 
@@ -46,6 +51,14 @@ function renderSettings() {
       <Overlays />
     </QueryClientProvider>,
   );
+}
+
+/** 找到「本地模型（智能切分）」分组。 */
+function llmGroup(): HTMLElement {
+  const groups = Array.from(document.querySelectorAll<HTMLElement>('.set-group'));
+  const group = groups.find((el) => el.querySelector('h3')?.textContent === '本地模型（智能切分）');
+  if (!group) throw new Error('未找到本地模型分组');
+  return group;
 }
 
 describe('系统设置页', () => {
@@ -77,5 +90,65 @@ describe('系统设置页', () => {
     fireEvent.click(screen.getByText('立即备份'));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/backup')).toBe(true));
     await waitFor(() => expect(screen.getByText('已备份：20261022-180000')).toBeTruthy());
+  });
+
+  it('显示本地模型分组，默认开关关闭、地址与模型为空', async () => {
+    renderSettings();
+    await waitFor(() => expect(screen.getByText('系统设置')).toBeTruthy());
+    const group = llmGroup();
+    expect(group.querySelector('.switch')?.className).not.toContain('on');
+    const inputs = Array.from(group.querySelectorAll<HTMLInputElement>('input.text-input'));
+    expect(inputs).toHaveLength(3);
+    expect(inputs[0]?.value).toBe('');
+    expect(inputs[1]?.value).toBe('');
+    expect(inputs[2]?.value).toBe('');
+    expect(inputs[2]?.type).toBe('password');
+  });
+
+  it('点启用开关发出 PUT /api/settings', async () => {
+    renderSettings();
+    await waitFor(() => expect(screen.getByText('系统设置')).toBeTruthy());
+    fireEvent.click(llmGroup().querySelector('.switch') as HTMLElement);
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.method === 'PUT' && c.url === '/api/settings' && JSON.stringify(c.body) === '{"llmEnabled":true}'),
+      ).toBe(true),
+    );
+  });
+
+  it('修改接口地址并失焦发出 PUT /api/settings', async () => {
+    renderSettings();
+    await waitFor(() => expect(screen.getByText('系统设置')).toBeTruthy());
+    const input = screen.getByPlaceholderText('http://127.0.0.1:12345/v1');
+    fireEvent.change(input, { target: { value: 'http://127.0.0.1:12345/v1' } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'PUT' &&
+            c.url === '/api/settings' &&
+            JSON.stringify(c.body) === '{"llmBaseUrl":"http://127.0.0.1:12345/v1"}',
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it('测试连接成功时展示耗时', async () => {
+    llmResult = { ok: true, latencyMs: 120, model: 'test-m' };
+    renderSettings();
+    await waitFor(() => expect(screen.getByText('测试连接')).toBeTruthy());
+    fireEvent.click(screen.getByText('测试连接'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/settings/llm/test')).toBe(true));
+    await waitFor(() => expect(screen.getAllByText('连接成功（120 ms）').length).toBeGreaterThan(0));
+  });
+
+  it('测试连接失败时展示失败原因', async () => {
+    llmResult = { ok: false, error: '连接超时' };
+    renderSettings();
+    await waitFor(() => expect(screen.getByText('测试连接')).toBeTruthy());
+    fireEvent.click(screen.getByText('测试连接'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/settings/llm/test')).toBe(true));
+    await waitFor(() => expect(screen.getAllByText('连接失败：连接超时').length).toBeGreaterThan(0));
   });
 });

@@ -1,5 +1,5 @@
 // 系统设置页：照原型 settingsHTML，数据来自 GET/PUT /api/settings，改动即时保存。
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -44,6 +44,42 @@ function NumInput(props: { value: number; onCommit: (v: number) => void }): JSX.
       type="number"
       className="num-input"
       value={txt}
+      onChange={(e) => setTxt(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          commit();
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+}
+
+/** 文本输入：失焦或回车时保存；提交后记住已提交值，避免回车又失焦时重复提交。 */
+function TextInput(props: {
+  value: string;
+  placeholder?: string;
+  type?: 'text' | 'password';
+  onCommit: (v: string) => void;
+}): JSX.Element {
+  const [txt, setTxt] = useState(props.value);
+  const committed = useRef(props.value);
+  useEffect(() => {
+    setTxt(props.value);
+    committed.current = props.value;
+  }, [props.value]);
+  const commit = (): void => {
+    if (txt === committed.current) return;
+    committed.current = txt;
+    props.onCommit(txt);
+  };
+  return (
+    <input
+      type={props.type ?? 'text'}
+      className="text-input"
+      value={txt}
+      placeholder={props.placeholder}
       onChange={(e) => setTxt(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -113,6 +149,8 @@ export default function SettingsPage() {
   const saveSettings = useSaveSettings();
   const [ret, setRet] = useState<number | null>(null);
   const [restoreOpen, setRestoreOpen] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [llmResult, setLlmResult] = useState<string | null>(null);
 
   if (!settings) return <div className="page settings-wrap" />;
   const live = ret === null ? settings : { ...settings, retention: ret };
@@ -126,6 +164,28 @@ export default function SettingsPage() {
       void qc.invalidateQueries({ queryKey: ['backups'] });
     } catch (e) {
       toast(errText(e));
+    }
+  };
+  const testLlm = async (): Promise<void> => {
+    if (testing) return;
+    setTesting(true);
+    try {
+      const r = await api.settings.testLlm();
+      if (r.ok) {
+        const text = `连接成功（${r.latencyMs} ms）`;
+        setLlmResult(text);
+        toast(text);
+      } else {
+        const text = `连接失败：${r.error || '未知错误'}`;
+        setLlmResult(text);
+        toast(text);
+      }
+    } catch (e) {
+      const text = `连接失败：${errText(e)}`;
+      setLlmResult(text);
+      toast(errText(e));
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -222,6 +282,43 @@ export default function SettingsPage() {
       <div className="set-group">
         <h3>朗读偏好</h3>
         <TtsPrefsRows />
+      </div>
+
+      <div className="set-group">
+        <h3>本地模型（智能切分）</h3>
+        <Row
+          title="启用本地模型智能切分"
+          desc="导入 ChatGPT 对话时，用本地 OpenAI 兼容模型判定问答归属与评价切分点；未启用或连不上时自动使用规则切分"
+        >
+          <Switch on={settings.llmEnabled} onToggle={() => save({ llmEnabled: !settings.llmEnabled })} />
+        </Row>
+        <Row title="接口地址（Base URL）">
+          <TextInput
+            value={settings.llmBaseUrl}
+            placeholder="http://127.0.0.1:12345/v1"
+            onCommit={(v) => save({ llmBaseUrl: v.trim() })}
+          />
+        </Row>
+        <Row title="模型名称（Model）">
+          <TextInput
+            value={settings.llmModel}
+            placeholder="如 DeepSeek / Qwen 模型 ID"
+            onCommit={(v) => save({ llmModel: v.trim() })}
+          />
+        </Row>
+        <Row title="API Key（可选）">
+          <TextInput
+            type="password"
+            value={settings.llmApiKey}
+            placeholder="本地模型通常可留空"
+            onCommit={(v) => save({ llmApiKey: v })}
+          />
+        </Row>
+        <Row title="连接测试" desc={llmResult ?? '仅发送一条极简测试消息，不会修改任何卡片'}>
+          <button className="btn sm" disabled={testing} onClick={() => void testLlm()}>
+            测试连接
+          </button>
+        </Row>
       </div>
 
       <div className="set-group">
